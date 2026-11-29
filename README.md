@@ -2,15 +2,9 @@
 
 ## What's new in 1.34
 
-- New app icon, drawn by Roger
-- The Music tab no longer carries the audiobook speed dial; the rate stays in the
-  audiobook player bar
-- Podcasts gained **Import** for audio files and whole folders, and the top-right
-  "Add podcast…" button moved down to the **Add…** button by the show list
-- Settings > Podcasts chooses how imported and downloaded episodes are laid out
-  (default: `%artists%/%album%/%track% - %title%`)
-- Podcasts play in the audiobook-style bar at the bottom; switching to Podcasts
-  stops whatever music or audiobook was playing
+- UI changes
+- New icon
+- Added an AppImage for full distro support
 
 ## What's new in 1.33.1
 
