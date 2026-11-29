@@ -1,4 +1,16 @@
-# Ariance Music Center 1.33.1
+# Ariance Music Center 1.34
+
+## What's new in 1.34
+
+- New app icon, drawn by Roger
+- The Music tab no longer carries the audiobook speed dial; the rate stays in the
+  audiobook player bar
+- Podcasts gained **Import** for audio files and whole folders, and the top-right
+  "Add podcast…" button moved down to the **Add…** button by the show list
+- Settings > Podcasts chooses how imported and downloaded episodes are laid out
+  (default: `%artists%/%album%/%track% - %title%`)
+- Podcasts play in the audiobook-style bar at the bottom; switching to Podcasts
+  stops whatever music or audiobook was playing
 
 ## What's new in 1.33.1
 
@@ -99,8 +111,8 @@ https://github.com/blaz101/Ariance-Music-Center
 Extract the release archive and start the app:
 
 ```bash
-tar -xf ariance-music-center_1.33.1.orig.tar.xz
-cd ariance-music-center-1.33.1
+tar -xf ariance-music-center_1.34.orig.tar.xz
+cd ariance-music-center-1.34
 ./run.sh
 ```
 
@@ -114,10 +126,34 @@ Nothing is installed system-wide and nothing is written outside your home.
 ./run.sh --check      # Python, PySide6, Qt and mutagen versions, and asset check
 ```
 
+## Install it (AppImage, one file for every current distribution)
+
+```bash
+chmod +x ariance-music-center_1.34_x86_64.AppImage
+./ariance-music-center_1.34_x86_64.AppImage
+```
+
+One file, nothing installed and no root: the image carries the app, PySide6 and
+Qt, the helper libraries and its own Python 3.12, so it does not need the
+distribution's Qt or `python3`. It needs 64-bit Linux with glibc 2.38+ (Ubuntu
+24.04, Debian 13, Fedora 39 or newer) and nothing else. It reads the same
+`~/Ariance` and `~/.cache/Ariance` folders as the source archive and the `.deb`,
+so all three share one library and one set of settings.
+
+On a system without FUSE 2 (some 24.04+ installs ship FUSE 3 only), install
+`libfuse2` or start the image without mounting it:
+
+```bash
+./ariance-music-center_1.34_x86_64.AppImage --appimage-extract-and-run
+```
+
+`packaging/build-appimage.sh` rebuilds it from the source tree; it reads the
+version from `packaging/build-deb.sh`, so both packages always match.
+
 ## Install it (.deb, Debian and Ubuntu)
 
 ```bash
-sudo apt install ./ariance-music-center_1.33.1_amd64.deb
+sudo apt install ./ariance-music-center_1.34_amd64.deb
 ariance-music-center              # or pick it from the menu
 ```
 
@@ -149,9 +185,10 @@ they are; the app only reads them, and only the files above are ever written.
 portable install on a stick, or a Flatpak's own directories). Anything in `tmp/`
 untouched for a day is deleted at start-up.
 
-Requirements: 64-bit Linux, glibc 2.34+ (Ubuntu 22.04, Debian 12, Fedora 36 or
-newer), Python 3.10+ (`python3` on PATH). The bundled wheels are manylinux_2_34,
-so they run on any distribution from that baseline onwards.
+Requirements: 64-bit Linux, glibc 2.38+ (Ubuntu 24.04, Debian 13, Fedora 39 or
+newer), Python 3.10+ (`python3` on PATH; the AppImage brings its own). The
+bundled PySide6 wheels are manylinux_2_34, but the bundled X11/font helper
+libraries are built against 2.38, so that is the floor.
 
 Without the bundle (system PySide6, Qt 6.5+):
 
@@ -507,9 +544,9 @@ by folder when there is no albumartist; a single track gets track tags only. If
 
 ## Verification
 
-The 1.33.1 source and package were checked with:
+The 1.34 source and package were checked with:
 
-- the deep suite: **451/451 checks passed**;
+- the deep suite: **458/458 checks passed**;
 - the sync routing suite: **264/264 scenarios passed**
   (`QT_QPA_PLATFORM=offscreen python3 tests/sync_hash_check.py`);
 - `run.sh --check` from the extracted `.deb`, using a fresh cache;

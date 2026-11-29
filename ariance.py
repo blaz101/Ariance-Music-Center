@@ -150,7 +150,7 @@ except ImportError:  # no multimedia module at all
 # ======================================================================
 APP_NAME = "Ariance Music Center"      # the full title, used in About and the desktop entry
 APP_SHORT = "Ariance"                 # short name used in menus and messages
-VERSION = "1.33.1"
+VERSION = "1.34"
 SOURCE_URL = "https://github.com/blaz101/Ariance-Music-Center"
 CONTACT_EMAIL = "roger.barthares@gmail.com"
 # Let the desktop provide its own file chooser. The native GTK/portal dialog follows
@@ -281,8 +281,11 @@ DEFAULT_CONFIG = {
     "audiobook_import_last": "",
     # 1.33 podcasts: downloads, how they are named, and when feeds are checked
     "podcast_folder": "",              # "" = ~/Music/Podcasts
-    "podcast_show_folders": True,      # one folder per show
-    "podcast_naming": "date_title",    # PODCAST_NAMINGS key
+    # where imported and downloaded episodes are placed inside that folder
+    "podcast_layout": "%artists%/%album%/%track% - %title%",
+    "podcast_import_last": "",        # where the last podcast Import dialog was left
+    "podcast_show_folders": True,      # 1.33 downloads: one folder per show
+    "podcast_naming": "date_title",    # 1.33 downloads: PODCAST_NAMINGS key
     "podcast_delete_played": False,    # delete a download when it is marked played
     "podcast_check_on_open": True,     # refresh feeds when the tab is opened
     # where new sync profiles and Copy to device put each kind of audio
@@ -636,6 +639,8 @@ def is_audiobook(path):
 
 AUDIOBOOK_IMPORT_FILTER = ("Audio (" + " ".join("*" + ext for ext in sorted(AUDIOBOOK_EXT))
                            + ");;All files (*)")
+PODCAST_IMPORT_FILTER = ("Audio (" + " ".join("*" + ext for ext in sorted(AUDIO_EXT))
+                         + ");;All files (*)")
 
 
 # MP4 sample entry fourcc -> codec name. This is the authoritative tag: the
@@ -9214,12 +9219,23 @@ class PreferencesDialog(QDialog):
         folder_lay.addWidget(self.podcast_target, 1)
         folder_lay.addWidget(browse)
         form.addRow("Downloads folder", folder_row)
-        naming = self._combo("podcast_naming",
-                             [(key, label) for key, label, _template in PODCAST_NAMINGS],
-                             cfg, "date_title")
-        form.addRow("Episode file names", naming)
-        form.addRow(self._checkbox("podcast_show_folders",
-                                   "Keep one folder per show", cfg, True))
+        layout = self._line("podcast_layout", cfg, PODCAST_LAYOUT_DEFAULT,
+                            PODCAST_LAYOUT_DEFAULT)
+        layout.setToolTip(PODCAST_LAYOUT_HELP)
+        presets = QComboBox()
+        presets.addItem("Choose a layout…", "")
+        for _key, label, template in PODCAST_LAYOUT_PRESETS:
+            presets.addItem(label, template)
+        presets.currentIndexChanged.connect(
+            lambda _index, edit=layout, box=presets:
+            edit.setText(box.currentData()) if box.currentData() else None)
+        layout_row = QWidget()
+        layout_lay = QHBoxLayout(layout_row)
+        layout_lay.setContentsMargins(0, 0, 0, 0)
+        layout_lay.setSpacing(6)
+        layout_lay.addWidget(layout, 1)
+        layout_lay.addWidget(presets)
+        form.addRow("Folder layout", layout_row)
         form.addRow(self._checkbox("podcast_delete_played",
                                    "Delete the download when an episode is marked played",
                                    cfg, False))
@@ -9232,14 +9248,17 @@ class PreferencesDialog(QDialog):
         preview.setWordWrap(True)
 
         def show_preview(*_args):
-            preview.setText("Saved as " + podcast_naming_preview(naming.currentData()))
+            template = layout.text().strip() or PODCAST_LAYOUT_DEFAULT
+            preview.setText("Imported and downloaded episodes are saved as "
+                            + podcast_layout_preview(
+                                template, podcast_folder(self.library_tab.config)))
 
-        naming.currentIndexChanged.connect(show_preview)
+        layout.textChanged.connect(show_preview)
         show_preview()
         lay.addWidget(preview)
-        note = QLabel("Downloaded episodes go in this folder and are left out of the "
-                      "music library, so a podcast never turns into an album. Sync "
-                      "copies them to the Podcasts folder on the device.")
+        note = QLabel("Imported files and downloaded episodes go in this folder and are "
+                      "left out of the music library, so a podcast never turns into an "
+                      "album. Sync copies them to the Podcasts folder on the device.")
         note.setObjectName("Muted")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -17941,59 +17960,8 @@ class LibraryTab(QWidget):
             lay.addWidget(b)
             self.strip_buttons[key] = b
         lay.addStretch(1)
-        # The audiobook speed lives here as well as in the audiobook bar: a book keeps
-        # playing while the music tab is open, and this is the one control on the strip
-        # that belongs to the other player.
-        speed = QToolButton()
-        speed.setObjectName("StripButton")
-        speed.setIconSize(QSize(24, 24))
-        speed.setFixedSize(44, 42)
-        speed.setToolTip("Audiobook playback speed")
-        speed.setCursor(Qt.PointingHandCursor)
-        speed.setPopupMode(QToolButton.InstantPopup)
-        speed.setIcon(self._speed_strip_icon())
-        menu = QMenu(speed)
-        self.speed_strip_actions = {}
-        group = QActionGroup(menu)
-        group.setExclusive(True)
-        for rate in AUDIOBOOK_SPEEDS:
-            action = menu.addAction(f"{rate:g}\u00d7")
-            action.setCheckable(True)
-            action.setData(rate)
-            group.addAction(action)
-            self.speed_strip_actions[rate] = action
-            action.triggered.connect(
-                lambda _checked=False, chosen=rate: self._strip_set_speed(chosen))
-        menu.aboutToShow.connect(self._sync_strip_speed)
-        speed.setMenu(menu)
-        self.speed_strip_btn = speed
-        lay.addWidget(speed, 0, Qt.AlignHCenter)
-        lay.addStretch(1)
         self.set_view(self.config.get("view", "collection"))
         return strip
-
-    def _speed_strip_icon(self):
-        """The gauge in the strip's two states: muted, and bright under the pointer."""
-        icon = QIcon()
-        icon.addPixmap(gauge_icon_pixmap(MUTED, 24), QIcon.Normal, QIcon.Off)
-        icon.addPixmap(gauge_icon_pixmap(TEXT, 24), QIcon.Active, QIcon.Off)
-        return icon
-
-    def _sync_strip_speed(self):
-        """Show the audiobook player's current rate in the strip's menu."""
-        tab = getattr(self.window(), "audiobooks_tab", None)
-        rate = tab.ab_player.speed if tab is not None else 1.0
-        for value, action in self.speed_strip_actions.items():
-            action.setChecked(value == rate)
-        self.speed_strip_btn.setToolTip(f"Audiobook playback speed: {rate:g}\u00d7")
-
-    def _strip_set_speed(self, rate):
-        """Set the open book's speed from the strip; say so when no book is open."""
-        tab = getattr(self.window(), "audiobooks_tab", None)
-        if tab is None or not tab.ab_player.book_key:
-            self.window().notify("Open a book in Audiobooks to change its speed")
-            return
-        tab.ab_player.set_speed(rate)
 
     def set_view(self, key):
         order = ["collection", "playlists", "smart"]
@@ -19023,8 +18991,6 @@ class LibraryTab(QWidget):
         """Recolour what is painted by hand after the theme changed."""
         for key, button in getattr(self, "strip_buttons", {}).items():
             button.setIcon(strip_icon(key))
-        if hasattr(self, "speed_strip_btn"):
-            self.speed_strip_btn.setIcon(self._speed_strip_icon())
         self.cover_pix_cache.clear()
         self._on_index_changed(self.player.index)
 
@@ -28026,6 +27992,28 @@ PODCAST_NAMINGS = (
 )
 PODCAST_NAMING_TEMPLATES = {key: template for key, _label, template in PODCAST_NAMINGS}
 
+# 1.34: one layout for everything the app puts in the podcast folder - both an
+# imported file and a downloaded episode. Each / is a folder, each %token% is
+# filled from the tags (imports) or the feed (downloads), and an unknown token is
+# dropped. The default keeps a tagged import as Artist/Album/Track - Title.mp3.
+PODCAST_LAYOUT_DEFAULT = "%artists%/%album%/%track% - %title%"
+PODCAST_LAYOUT_PRESETS = (
+    ("artist_album", "Artist / album / track - title",
+     "%artists%/%album%/%track% - %title%"),
+    ("show_date", "Show / date - title", "%show%/%date% - %title%"),
+    ("show_track", "Show / episode - title", "%show%/%track% - %title%"),
+    ("date_title", "Date - title", "%date% - %title%"),
+    ("title", "Title only", "%title%"),
+)
+PODCAST_LAYOUT_HELP = ("Folders and file names for imported and downloaded episodes. "
+                       "%artists%, %album%, %track%, %title%, %show%, %date% and "
+                       "%number% are filled in from the tags or the feed; a / starts "
+                       "a new folder.")
+# Imported files have no feed, so they share one local subscription in the tab.
+PODCAST_IMPORT_FEED = "ariance:imports"
+PODCAST_IMPORT_TITLE = "Imported"
+PODCAST_SPEEDS = (0.8, 1.0, 1.2, 1.5, 1.7, 2.0, 2.5, 3.0)
+
 
 def podcast_folder(config=None):
     """Where episodes are kept: the chosen folder, else ~/Music/Podcasts."""
@@ -28278,6 +28266,77 @@ def podcast_safe_name(text, fallback="Episode"):
     return value[:120].strip(" .-") or fallback
 
 
+def podcast_track_number(value):
+    """"03" from a track tag, so a layout sorts the way a player expects."""
+    text = str(value or "").strip()
+    match = re.match(r"^(\d+)", text)
+    if match:
+        return "%02d" % int(match.group(1))
+    return text
+
+
+def podcast_layout_relpath(fields, template, extension=""):
+    """Apply a folder layout to one episode; returns a path inside the podcast folder.
+
+    Every name is made filesystem-safe and empty folder levels are skipped, so a
+    layout can never leave the podcast folder or make a name a phone cannot store.
+    """
+    values = {}
+    for key, value in (fields or {}).items():
+        values[str(key).lower()] = str(value if value is not None else "").strip()
+
+    def fill(match):
+        key = match.group(1).lower()
+        if key == "track":
+            return podcast_track_number(values.get(key, ""))
+        return values.get(key, "")
+
+    text = re.sub(r"%([A-Za-z_]+)%", fill, str(template or "").strip()
+                  or PODCAST_LAYOUT_DEFAULT)
+    parts = []
+    for part in text.split("/"):
+        name = podcast_safe_name(part, "")
+        if name:
+            parts.append(name)
+    if not parts:
+        parts = [podcast_safe_name(values.get("title") or values.get("show") or "Episode")]
+    rel = "/".join(parts)
+    if extension and not rel.lower().endswith(extension.lower()):
+        rel += extension
+    return rel
+
+
+def podcast_layout_preview(template, folder="~/Music/Podcasts"):
+    """A sample path for Preferences > Podcasts."""
+    fields = {"artists": "Example Artist", "artist": "Example Artist",
+              "albumartist": "Example Artist", "album": "Example Album",
+              "track": "07", "title": "A Very Good Episode",
+              "show": "Example Show", "date": "2026-11-21",
+              "number": "42", "season": "2"}
+    return os.path.join(folder or "~/Music/Podcasts",
+                        podcast_layout_relpath(fields, template, ".mp3"))
+
+
+def podcast_tag_fields(tags, path):
+    """The layout tokens for an imported file, from its tags or its name."""
+    tags = tags or {}
+    stem = os.path.splitext(os.path.basename(str(path or "")))[0]
+    title = str(tags.get("title") or "").strip() or stem
+    artist = (str(tags.get("albumartist") or "").strip()
+              or str(tags.get("artist") or "").strip() or "Podcasts")
+    album = str(tags.get("album") or "").strip() or "Podcasts"
+    date = str(tags.get("date") or "").strip()[:10]
+    number = str(tags.get("tracknumber") or "").strip()
+    return {"artists": artist, "artist": artist, "albumartist": artist,
+            "album": album, "track": number, "title": title,
+            "show": artist, "date": date, "number": number, "season": ""}
+
+
+def podcast_is_local_feed(feed):
+    """True for the tab's own imported-file group, which has no feed to fetch."""
+    return str((feed or {}).get("url") or "").startswith("ariance:")
+
+
 def _podcast_extension(episode):
     path = urllib.parse.urlparse(str(episode.get("url") or "")).path
     extension = os.path.splitext(path)[1].lower()
@@ -28293,10 +28352,22 @@ def _podcast_extension(episode):
 def podcast_episode_relpath(episode, show, config=None):
     """The path a downloaded episode keeps below the podcast folder."""
     config = config or {}
-    naming = str(config.get("podcast_naming") or "date_title")
-    template = PODCAST_NAMING_TEMPLATES.get(naming, "{date} - {title}")
     number = str(episode.get("episode") or "").strip()
     date = str(episode.get("date") or "").strip() or "undated"
+    layout = str(config.get("podcast_layout") or "").strip()
+    if layout:
+        # A show is the album and its author is the artist, so the same layout
+        # works for a tagged import and for an episode that only has feed data.
+        artist = str(episode.get("author") or "").strip() or show or "Podcasts"
+        fields = {"artists": artist, "artist": artist, "albumartist": artist,
+                  "album": show or "Podcasts", "track": number,
+                  "title": episode.get("title"), "show": show,
+                  "date": date, "number": number,
+                  "season": str(episode.get("season") or "").strip()}
+        return podcast_layout_relpath(fields, layout, _podcast_extension(episode))
+    # 1.33 configurations without a layout keep their old naming.
+    naming = str(config.get("podcast_naming") or "date_title")
+    template = PODCAST_NAMING_TEMPLATES.get(naming, "{date} - {title}")
     values = {"show": podcast_safe_name(show, "Podcast"),
               "date": podcast_safe_name(date, "undated"),
               "title": podcast_safe_name(episode.get("title"), "Untitled episode"),
@@ -28432,6 +28503,8 @@ def podcast_opml(store):
              "  <head>", f"    <title>{APP_NAME} podcasts</title>", "  </head>",
              "  <body>"]
     for feed in (store or {}).get("feeds") or []:
+        if podcast_is_local_feed(feed):
+            continue
         title = html.escape(str(feed.get("title") or feed.get("url") or ""), quote=True)
         url = html.escape(str(feed.get("url") or ""), quote=True)
         lines.append(f'    <outline type="rss" text="{title}" title="{title}" '
@@ -28635,6 +28708,337 @@ class AddPodcastDialog(QDialog):
         super().done(result)
 
 
+class PodcastBar(QWidget):
+    """The podcast player: the audiobook bar's layout, one episode at a time.
+
+    The transport, the speed menu and the chapter-style skips are the audiobook
+    bar's, so a podcast plays the way a book does (the skips move to the previous
+    and next episode). It owns a QMediaPlayer of its own, so a podcast never
+    enters the music queue.
+    """
+
+    step_requested = Signal(int)
+    error = Signal(str)
+
+    def __init__(self, config, parent=None):
+        super().__init__(parent)
+        self.setObjectName("PlayerBar")
+        self.config = config
+        self.path = ""
+        self.show_name = ""
+        self.episode_title = ""
+        self.speed = 1.0
+        self._duration = 0.0
+        self._pos = 0.0
+        self._media_status = QMediaPlayer.NoMedia
+        # Created on the first actual play, like the audiobook bar's player.
+        self.media = None
+        self.audio = None
+
+        self.show_label = ElidedLabel("Choose an episode")
+        self.show_label.setObjectName("NowTitle")
+        self.show_label.setMinimumWidth(240)
+        self.show_label.setMaximumWidth(320)
+        self.episode_label = ElidedLabel("")
+        self.episode_label.setObjectName("Heading")
+        self.episode_label.setMinimumWidth(100)
+        self.episode_label.setMaximumWidth(460)
+
+        self.rewind_btn = QPushButton()
+        self.rewind_btn.setObjectName("PlayerToggle")
+        self.rewind_btn.setFixedSize(30, 30)
+        self.rewind_btn.setIconSize(QSize(22, 22))
+        self.rewind_btn.setIcon(transport_icon("rewind", 22))
+        self.rewind_btn.setToolTip("Back 30 seconds")
+        self.prev_btn = QPushButton()
+        self.prev_btn.setObjectName("PlayerButton")
+        self.prev_btn.setFixedSize(34, 34)
+        self.prev_btn.setIconSize(QSize(22, 22))
+        self.prev_btn.setIcon(transport_icon("chapter_prev", 22))
+        self.prev_btn.setToolTip("Previous episode")
+        self.play_btn = QPushButton()
+        self.play_btn.setObjectName("PlayerBig")
+        self.play_btn.setFixedSize(44, 44)
+        self.play_btn.setIconSize(QSize(26, 26))
+        self.play_btn.setToolTip("Play")
+        self.next_btn = QPushButton()
+        self.next_btn.setObjectName("PlayerButton")
+        self.next_btn.setFixedSize(34, 34)
+        self.next_btn.setIconSize(QSize(22, 22))
+        self.next_btn.setIcon(transport_icon("chapter_next", 22))
+        self.next_btn.setToolTip("Next episode")
+        self.ff_btn = QPushButton()
+        self.ff_btn.setObjectName("PlayerToggle")
+        self.ff_btn.setFixedSize(30, 30)
+        self.ff_btn.setIconSize(QSize(22, 22))
+        self.ff_btn.setIcon(transport_icon("forward", 22))
+        self.ff_btn.setToolTip("Forward 30 seconds")
+        self.speed = 1.0
+        self.speed_btn = QToolButton()
+        self.speed_btn.setObjectName("SpeedButton")
+        self.speed_btn.setPopupMode(QToolButton.InstantPopup)
+        self.speed_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.speed_btn.setIcon(QIcon(gauge_icon_pixmap(TEXT, 18)))
+        self.speed_btn.setIconSize(QSize(18, 18))
+        self.speed_btn.setFixedHeight(30)
+        self.speed_btn.setMinimumWidth(58)
+        self.speed_btn.setCursor(Qt.PointingHandCursor)
+        self.speed_btn.setToolTip("Playback speed")
+        self.speed_menu = QMenu(self.speed_btn)
+        self._speed_actions = {}
+        group = QActionGroup(self.speed_menu)
+        group.setExclusive(True)
+        for rate in PODCAST_SPEEDS:
+            action = self.speed_menu.addAction(f"{rate:g}\u00d7")
+            action.setCheckable(True)
+            action.setData(rate)
+            group.addAction(action)
+            self._speed_actions[rate] = action
+            action.triggered.connect(
+                lambda _checked=False, chosen=rate: self.set_speed(chosen))
+        self.speed_btn.setMenu(self.speed_menu)
+        self._sync_speed_button()
+        for button in (self.rewind_btn, self.prev_btn, self.play_btn,
+                       self.next_btn, self.ff_btn):
+            button.setCursor(Qt.PointingHandCursor)
+        self._refresh_play_icon()
+
+        transport = QHBoxLayout()
+        transport.setSpacing(4)
+        transport.addStretch(1)
+        for button in (self.rewind_btn, self.prev_btn, self.play_btn,
+                       self.next_btn, self.ff_btn):
+            transport.addWidget(button, 0, Qt.AlignVCenter)
+        transport.addSpacing(4)
+        transport.addWidget(self.speed_btn, 0, Qt.AlignVCenter)
+        transport.addStretch(1)
+
+        episode_row = QHBoxLayout()
+        episode_row.setContentsMargins(0, 0, 0, 0)
+        episode_row.setSpacing(10)
+        episode_row.addStretch(1)
+        episode_row.addWidget(self.episode_label, 0, Qt.AlignVCenter)
+        episode_row.addStretch(1)
+        center = QWidget()
+        center_lay = QVBoxLayout(center)
+        center_lay.setContentsMargins(0, 0, 0, 0)
+        center_lay.setSpacing(4)
+        center_lay.addLayout(episode_row)
+        center_lay.addLayout(transport)
+
+        top = QGridLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setHorizontalSpacing(12)
+        top.addWidget(self.show_label, 0, 0, 2, 1, Qt.AlignLeft | Qt.AlignTop)
+        top.addWidget(center, 0, 1, 2, 1, Qt.AlignCenter)
+        top.setColumnStretch(0, 1)
+        top.setColumnStretch(2, 1)
+
+        self.seek = SeekSlider(self)
+        self.seek.setToolTip("Jump within this episode")
+        self.seek.setRange(0, 0)
+        self.pos_label = QLabel("0:00")
+        self.pos_label.setObjectName("Muted")
+        self.remaining_label = QLabel("-0:00")
+        self.remaining_label.setObjectName("Muted")
+        for widget in (center, self.show_label, self.episode_label,
+                       self.pos_label, self.remaining_label):
+            widget.setStyleSheet("background: transparent;")
+        seek_row = QHBoxLayout()
+        seek_row.setSpacing(6)
+        seek_row.addWidget(self.pos_label)
+        seek_row.addWidget(self.seek, 1)
+        seek_row.addWidget(self.remaining_label)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 12, 24, 12)
+        lay.setSpacing(10)
+        lay.addLayout(top)
+        lay.addLayout(seek_row)
+        self.setMinimumHeight(146)
+
+        self.play_btn.clicked.connect(self.toggle)
+        self.prev_btn.clicked.connect(lambda: self.step_requested.emit(-1))
+        self.next_btn.clicked.connect(lambda: self.step_requested.emit(1))
+        self.rewind_btn.clicked.connect(lambda: self._skip(-30))
+        self.ff_btn.clicked.connect(lambda: self._skip(30))
+        self.seek.clicked.connect(self.seek_to)
+        self.seek.sliderMoved.connect(self.seek_to)
+        self._set_enabled(False)
+
+    @property
+    def playing(self):
+        return (self.media is not None
+                and self.media.playbackState() == QMediaPlayer.PlayingState)
+
+    def _ensure_media(self):
+        if self.media is not None:
+            return
+        self.media = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.media.setAudioOutput(self.audio)
+        try:
+            volume = int(self.config.get("volume", 70))
+        except (TypeError, ValueError):
+            volume = 70
+        self.audio.setVolume(max(0, min(100, volume)) / 100)
+        self.media.positionChanged.connect(self._position_changed)
+        self.media.durationChanged.connect(self._duration_changed)
+        self.media.playbackStateChanged.connect(self._state_changed)
+        self.media.mediaStatusChanged.connect(self._status_changed)
+        self.media.errorOccurred.connect(
+            lambda *_args: self.error.emit(self.media.errorString() or "Playback failed"))
+        self._apply_speed()
+
+    def _apply_speed(self):
+        if self.media is not None:
+            self.media.setPlaybackRate(self.speed)
+
+    def _sync_speed_button(self):
+        self.speed_btn.setText(f"{self.speed:g}\u00d7")
+        self.speed_btn.setToolTip(f"Playback speed: {self.speed:g}\u00d7")
+        for rate, action in self._speed_actions.items():
+            action.setChecked(rate == self.speed)
+
+    def set_speed(self, rate):
+        try:
+            rate = float(rate)
+        except (TypeError, ValueError):
+            return
+        if rate not in PODCAST_SPEEDS:
+            return
+        self.speed = rate
+        self._apply_speed()
+        self._sync_speed_button()
+
+    def _refresh_play_icon(self):
+        kind = "pause" if self.playing else "play"
+        self.play_btn.setIcon(transport_icon(kind, 26))
+        self.play_btn.setToolTip("Pause" if self.playing else "Play")
+
+    def refresh_theme(self):
+        self.prev_btn.setIcon(transport_icon("chapter_prev", 22))
+        self.next_btn.setIcon(transport_icon("chapter_next", 22))
+        self.rewind_btn.setIcon(transport_icon("rewind", 22))
+        self.ff_btn.setIcon(transport_icon("forward", 22))
+        self.speed_btn.setIcon(QIcon(gauge_icon_pixmap(TEXT, 18)))
+        self._refresh_play_icon()
+
+    def _set_enabled(self, on):
+        for widget in (self.rewind_btn, self.prev_btn, self.play_btn, self.next_btn,
+                       self.ff_btn, self.speed_btn, self.seek):
+            widget.setEnabled(bool(on))
+
+    def load_episode(self, path, show, title, duration=0.0, autoplay=False):
+        """Show an episode and, when asked, start it; never touches the music queue."""
+        path = str(path or "")
+        if not path:
+            return
+        changed = not self.path or os.path.normpath(path) != os.path.normpath(self.path)
+        self.path = path
+        self.show_name = str(show or "")
+        self.episode_title = str(title or os.path.basename(path))
+        self.show_label.setText(self.show_name or "Podcast")
+        self.show_label.setToolTip(self.show_name)
+        self.episode_label.setText(self.episode_title)
+        self.episode_label.setToolTip(self.episode_title)
+        try:
+            duration = max(0.0, float(duration or 0.0))
+        except (TypeError, ValueError):
+            duration = 0.0
+        self._duration = duration
+        self._pos = 0.0
+        self.seek.setRange(0, int(duration * 1000))
+        self.seek.setValue(0)
+        self._update_time_labels()
+        self._set_enabled(True)
+        self._ensure_media()
+        self._apply_speed()
+        url = QUrl.fromLocalFile(path)
+        if changed or self.media.source() != url:
+            self.media.setSource(url)
+        if autoplay:
+            self.media.play()
+
+    def _position_changed(self, ms):
+        seconds = max(0.0, float(ms) / 1000.0)
+        self._pos = min(seconds, self._duration) if self._duration else seconds
+        if not self.seek.isSliderDown():
+            self.seek.setValue(int(self._pos * 1000))
+        self._update_time_labels()
+
+    def _duration_changed(self, ms):
+        seconds = max(0.0, float(ms) / 1000.0)
+        if seconds <= 0:
+            return
+        self._duration = seconds
+        self.seek.setRange(0, int(seconds * 1000))
+        self._update_time_labels()
+
+    def _state_changed(self, _state):
+        self._refresh_play_icon()
+
+    def _status_changed(self, status):
+        self._media_status = status
+        if status == QMediaPlayer.EndOfMedia:
+            self._refresh_play_icon()
+            self.step_requested.emit(1)
+
+    def _update_time_labels(self):
+        self.pos_label.setText(fmt_time(self._pos))
+        self.remaining_label.setText("-" + fmt_time(max(0.0, self._duration - self._pos)))
+
+    def toggle(self):
+        if not self.path:
+            return
+        if self.playing:
+            self.media.pause()
+            return
+        if self.media is None or self.media.source().isEmpty():
+            self.load_episode(self.path, self.show_name, self.episode_title,
+                              self._duration, autoplay=True)
+        else:
+            self.media.play()
+
+    def pause(self):
+        if self.playing:
+            self.media.pause()
+
+    def stop(self):
+        if self.media is not None:
+            self.media.stop()
+        self._refresh_play_icon()
+
+    def _skip(self, seconds):
+        if not self.path:
+            return
+        position = self._pos + seconds
+        if self._duration:
+            position = min(self._duration, position)
+        self._seek_relative(max(0.0, position))
+
+    def seek_to(self, milliseconds):
+        try:
+            position = max(0.0, float(milliseconds) / 1000.0)
+        except (TypeError, ValueError):
+            return
+        if self._duration:
+            position = min(position, self._duration)
+        self._seek_relative(position)
+
+    def _seek_relative(self, position):
+        self._pos = max(0.0, float(position))
+        if self.media is not None:
+            self.media.setPosition(int(self._pos * 1000))
+        self.seek.setValue(int(self._pos * 1000))
+        self._update_time_labels()
+
+    def shutdown(self):
+        if self.media is not None:
+            self.media.stop()
+            self.media.setSource(QUrl())
+
+
 class PodcastsTab(QWidget):
     """Podcast subscriptions, modelled on Rhythmbox's podcast browser.
 
@@ -28657,6 +29061,7 @@ class PodcastsTab(QWidget):
         self._download_id = ""
         self._download_percent = 0
         self._checked_once = False
+        self._import_worker = None
         self._shutting_down = False
         self._sort_column = None
         self._sort_desc = False
@@ -28678,10 +29083,25 @@ class PodcastsTab(QWidget):
         self.progress.setFormat("Checking feeds %p%")
         self.progress.setToolTip("Feed checks and downloads run in the background")
         self.progress.hide()
-        self.add_btn = QPushButton("Add podcast…")
-        self.add_btn.setToolTip("Subscribe to a feed address, search the directory, or "
-                                "import an OPML list")
-        self.add_btn.clicked.connect(self.add_podcast)
+        # Import lives here; subscribing stays on the Add… button by the list.
+        self.import_btn = QToolButton()
+        self.import_btn.setText("Import")
+        self.import_btn.setToolTip("Import audio files or whole folders into the podcast "
+                                  "library")
+        self.import_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        import_menu = QMenu(self.import_btn)
+        import_menu.addAction("Import files…", self.import_files)
+        import_menu.addAction("Import folder…", self.import_folder)
+        self.import_btn.setMenu(import_menu)
+        self.import_progress = QProgressBar()
+        self.import_progress.setRange(0, 100)
+        self.import_progress.setValue(0)
+        self.import_progress.setFixedWidth(190)
+        self.import_progress.setTextVisible(True)
+        self.import_progress.setFormat("Importing %p%")
+        self.import_progress.setToolTip("The import runs in the background; this shows its "
+                                        "progress")
+        self.import_progress.hide()
         self.refresh_btn = QPushButton("Refresh all")
         self.refresh_btn.setToolTip("Check every subscription for new episodes")
         self.refresh_btn.clicked.connect(lambda: self.check_feeds(None))
@@ -28698,7 +29118,8 @@ class PodcastsTab(QWidget):
         head.addWidget(self.count_label)
         head.addWidget(self.progress)
         head.addStretch(1)
-        head.addWidget(self.add_btn)
+        head.addWidget(self.import_progress)
+        head.addWidget(self.import_btn)
         head.addWidget(self.refresh_btn)
         head.addWidget(self.more_btn)
         lay.addLayout(head)
@@ -28718,14 +29139,16 @@ class PodcastsTab(QWidget):
         self.feed_list.currentRowChanged.connect(self._feed_changed)
         lv.addWidget(self.feed_list, 1)
         feed_row = QHBoxLayout()
-        feed_add = QPushButton("Add…")
-        feed_add.setToolTip("Subscribe to a podcast")
-        feed_add.clicked.connect(self.add_podcast)
+        # The one way to subscribe: feed address, directory search or OPML.
+        self.add_btn = QPushButton("Add…")
+        self.add_btn.setToolTip("Subscribe to a podcast: feed address, directory search "
+                                "or an OPML list")
+        self.add_btn.clicked.connect(self.add_podcast)
         self.remove_btn = QPushButton("Remove")
         self.remove_btn.setToolTip("Unsubscribe from the chosen show; its downloads stay "
                                    "on disk")
         self.remove_btn.clicked.connect(self.remove_feed)
-        feed_row.addWidget(feed_add)
+        feed_row.addWidget(self.add_btn)
         feed_row.addWidget(self.remove_btn)
         lv.addLayout(feed_row)
 
@@ -28797,6 +29220,11 @@ class PodcastsTab(QWidget):
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([250, 750])
         lay.addWidget(self.split, 1)
+
+        self.podcast_bar = PodcastBar(config, self)
+        self.podcast_bar.step_requested.connect(self.play_sibling)
+        self.podcast_bar.error.connect(self._player_error)
+        lay.addWidget(self.podcast_bar)
 
         self._render()
 
@@ -29013,9 +29441,15 @@ class PodcastsTab(QWidget):
             return False
         feeds = self.store.get("feeds") or []
         if urls is None:
-            urls = [feed.get("url") for feed in feeds if feed.get("url")]
+            urls = [feed.get("url") for feed in feeds
+                    if feed.get("url") and not podcast_is_local_feed(feed)]
+        urls = [url for url in urls if url and not str(url).startswith("ariance:")]
         if not urls:
-            self.window().notify("No podcasts subscribed yet - use Add podcast…")
+            shown = self._feed_entry()
+            if shown is not None and podcast_is_local_feed(shown):
+                self.window().notify("Imported episodes have no feed to check")
+            else:
+                self.window().notify("No podcasts subscribed yet - use Add…")
             return False
         targets = []
         for url in urls:
@@ -29115,8 +29549,47 @@ class PodcastsTab(QWidget):
         else:
             self.download_episode(feed, key, play_after=True)
 
+    def _silence_other_players(self):
+        """A podcast pauses whatever the music or audiobook player was doing."""
+        window = self.window()
+        music = getattr(window, "player", None)
+        if music is not None:
+            music.pause_playback()
+        books = getattr(window, "audiobooks_tab", None)
+        if books is not None:
+            books.ab_player.pause()
+
+    def _player_error(self, message):
+        notice = getattr(self.window(), "notify", None)
+        if notice and message:
+            notice(message)
+
+    def play_sibling(self, step):
+        """The bar's previous/next episode buttons, in the order the list shows."""
+        if not step:
+            return
+        rows = []
+        for feed, key, episode in podcast_episodes(self.store, self._feed or None):
+            path = str(episode.get("downloaded") or "")
+            if path and os.path.isfile(path):
+                rows.append((feed, key, episode, path))
+        rows.sort(key=lambda row: (str(row[2].get("date") or ""),
+                                   str(row[2].get("title") or "")), reverse=True)
+        paths = [row[3] for row in rows]
+        current = self.podcast_bar.path
+        if current not in paths:
+            return
+        index = paths.index(current) + int(step)
+        if 0 <= index < len(rows):
+            feed, key, episode, path = rows[index]
+            self._start_playback(feed, key, episode, path)
+
     def _start_playback(self, feed, key, episode, path):
-        self.player.set_queue([path], 0, play=True)
+        self._silence_other_players()
+        show = feed.get("title") or feed.get("url") or "Podcast"
+        self.podcast_bar.load_episode(
+            path, show, episode.get("title") or os.path.basename(path),
+            episode.get("duration") or 0, autoplay=True)
         if not episode.get("played"):
             episode["played"] = True
             episode["played_at"] = time.time()
@@ -29220,9 +29693,21 @@ class PodcastsTab(QWidget):
         except OSError as exc:
             QMessageBox.warning(self, "Podcasts", f"{path}\n\n{exc}")
             return
-        episode["downloaded"] = ""
+        if podcast_is_local_feed(feed):
+            # An imported episode is its file: removing the file removes the row.
+            (feed.get("episodes") or {}).pop(key, None)
+            if not feed.get("episodes"):
+                self.store["feeds"] = [entry for entry in self.store.get("feeds") or []
+                                       if entry is not feed]
+                self._feed = ""
+        else:
+            episode["downloaded"] = ""
+        if (self.podcast_bar.path
+                and os.path.normpath(self.podcast_bar.path) == os.path.normpath(path)):
+            self.podcast_bar.stop()
+            self.podcast_bar.path = ""
         save_podcast_store(self.store)
-        self._render_episodes()
+        self._render()
         self.window().notify("Download deleted")
 
     def mark_selected(self):
@@ -29260,12 +29745,14 @@ class PodcastsTab(QWidget):
         menu.addAction("Mark unplayed" if episode.get("played") else "Mark played",
                        self.mark_selected)
         menu.addSeparator()
-        menu.addAction("Refresh this feed", lambda: self.check_feeds([feed.get("url")]))
+        menu.addAction("Refresh this feed",
+                       lambda: self.check_feeds([feed.get("url")])).setEnabled(
+                           not podcast_is_local_feed(feed))
         if feed.get("link"):
             menu.addAction("Open website", lambda: QDesktopServices.openUrl(
                 QUrl(str(feed.get("link")))))
         menu.addAction("Copy episode address", lambda: QApplication.clipboard().setText(
-            str(episode.get("url") or "")))
+            str(episode.get("url") or path or "")))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     # ---------------- subscriptions and files ----------------
@@ -29294,6 +29781,182 @@ class PodcastsTab(QWidget):
             subprocess.Popen(["xdg-open", folder])
         except OSError as exc:
             QMessageBox.information(self, "Podcasts", f"{folder}\n\n{exc}")
+
+    # ---------------- importing files ----------------
+    def import_files(self):
+        start = self.config.get("podcast_import_last") or os.path.expanduser("~")
+        files, _chosen = QFileDialog.getOpenFileNames(
+            self, "Import audio into the podcast library", start,
+            PODCAST_IMPORT_FILTER, options=FILE_DIALOG_OPTIONS)
+        if not files:
+            return
+        self.config["podcast_import_last"] = os.path.dirname(files[0])
+        save_config(self.config)
+        self._import_paths(files)
+
+    def import_folder(self):
+        start = self.config.get("podcast_import_last") or os.path.expanduser("~")
+        folder = QFileDialog.getExistingDirectory(
+            self, "Import a folder into the podcast library", start,
+            options=DIRECTORY_DIALOG_OPTIONS)
+        if not folder:
+            return
+        self.config["podcast_import_last"] = os.path.dirname(folder)
+        save_config(self.config)
+        self._import_paths([folder])
+
+    @staticmethod
+    def _import_files_from(paths):
+        """Every audio file named directly, or found inside a chosen folder."""
+        found = []
+        for path in paths or []:
+            if os.path.isdir(path):
+                for root, dirs, files in os.walk(path):
+                    dirs.sort()
+                    for name in sorted(files):
+                        if is_audio(name):
+                            found.append(os.path.join(root, name))
+            elif os.path.isfile(path) and is_audio(path):
+                found.append(path)
+        seen = set()
+        unique = []
+        for path in found:
+            key = os.path.normpath(path)
+            if key not in seen:
+                seen.add(key)
+                unique.append(path)
+        return unique
+
+    def _import_paths(self, paths):
+        """Copy a file or a whole folder into the podcast folder, laid out by tags."""
+        if self._import_worker is not None and self._import_worker.isRunning():
+            self.window().notify("An import is already running")
+            return False
+        target = podcast_folder(self.config)
+        try:
+            os.makedirs(target, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "Import", f"Could not use {target}:\n{exc}")
+            return False
+        files = self._import_files_from(paths)
+        if not files:
+            QMessageBox.information(self, "Import",
+                                    "No audio files were found in the chosen place.")
+            return False
+        template = (str(self.config.get("podcast_layout") or "").strip()
+                    or PODCAST_LAYOUT_DEFAULT)
+
+        def job(progress, _log, cancel):
+            imported, failed = [], []
+            total = max(1, len(files))
+            for index, src in enumerate(files, 1):
+                if cancel():
+                    failed.append("Import cancelled")
+                    break
+                progress(index - 1, total, os.path.basename(src))
+                try:
+                    tags = read_tags(src)
+                    fields = podcast_tag_fields(tags, src)
+                    rel = podcast_layout_relpath(
+                        fields, template, os.path.splitext(src)[1].lower())
+                    dest = os.path.join(target, rel)
+                    os.makedirs(os.path.dirname(dest) or target, exist_ok=True)
+                    if (os.path.exists(dest)
+                            and os.path.normpath(dest) != os.path.normpath(src)):
+                        dest = unique_path(dest)
+                    if os.path.normpath(dest) != os.path.normpath(src):
+                        shutil.move(src, dest)
+                    imported.append({"dest": dest, "fields": fields, "tags": tags})
+                except OSError as exc:
+                    failed.append(f"{os.path.basename(src)}: {exc}")
+            progress(total, total, "")
+            return {"imported": imported, "failed": failed}
+
+        self.import_progress.setRange(0, len(files))
+        self.import_progress.setValue(0)
+        self.import_progress.setFormat("Importing %v/%m")
+        self.import_progress.show()
+        self.import_btn.setEnabled(False)
+        worker = Worker(job, self)
+        self._import_worker = worker
+        worker.progress.connect(self._import_progress)
+        worker.done.connect(self._import_done)
+        worker.failed.connect(self._import_failed)
+        worker.finished.connect(self._import_finished)
+        worker.start()
+        return True
+
+    def _import_progress(self, done, total, _message):
+        total = max(1, int(total))
+        self.import_progress.setRange(0, total)
+        self.import_progress.setValue(min(max(0, int(done)), total))
+
+    def _local_feed(self, create=False):
+        """The subscription that holds imported files, created on first import."""
+        feed = podcast_find_feed(self.store, PODCAST_IMPORT_FEED)
+        if feed is not None or not create:
+            return feed
+        feed = {"url": PODCAST_IMPORT_FEED, "title": PODCAST_IMPORT_TITLE,
+                "added": time.time(), "episodes": {}, "last_checked": 0,
+                "last_error": ""}
+        self.store.setdefault("feeds", []).append(feed)
+        return feed
+
+    def _import_done(self, result):
+        result = result if isinstance(result, dict) else {}
+        imported = result.get("imported") or []
+        if imported:
+            feed = self._local_feed(create=True)
+            episodes = feed.setdefault("episodes", {})
+            now = time.time()
+            for row in imported:
+                dest = str(row.get("dest") or "")
+                if not dest:
+                    continue
+                fields = row.get("fields") or {}
+                tags = row.get("tags") or {}
+                key = "file:" + os.path.normpath(dest)
+                state = episodes.get(key) or {}
+                state.update({
+                    "title": fields.get("title") or os.path.basename(dest),
+                    "downloaded": dest,
+                    "downloaded_at": now,
+                    "first_seen": state.get("first_seen") or now,
+                    "date": fields.get("date") or "",
+                    "author": fields.get("artists") or "",
+                    "duration": float(tags.get("length") or 0),
+                    "mimetype": "", "url": "", "played": False, "played_at": 0,
+                    "imported": True,
+                })
+                try:
+                    state["size"] = os.path.getsize(dest)
+                except OSError:
+                    state["size"] = 0
+                episodes[key] = state
+            feed["last_checked"] = now
+            save_podcast_store(self.store)
+            self._feed = PODCAST_IMPORT_FEED
+            self._render()
+        failed = result.get("failed") or []
+        if failed:
+            QMessageBox.warning(self, "Import",
+                                "These files could not be imported:\n\n"
+                                + "\n".join(failed[:12])
+                                + ("\n…" if len(failed) > 12 else ""))
+        if imported:
+            self.window().notify(f"Imported {len(imported)} episode"
+                                 f"{'s' if len(imported) != 1 else ''}")
+
+    def _import_failed(self, trace):
+        last = trace.strip().splitlines()[-1] if trace.strip() else "unknown error"
+        QMessageBox.warning(self, "Import", f"The import failed:\n{last}")
+
+    def _import_finished(self):
+        worker, self._import_worker = self._import_worker, None
+        if worker is not None:
+            worker.deleteLater()
+        self.import_progress.hide()
+        self.import_btn.setEnabled(True)
 
     def import_opml(self):
         path, _chosen = QFileDialog.getOpenFileName(
@@ -29332,9 +29995,15 @@ class PodcastsTab(QWidget):
             return
         self.window().notify(f"Exported {len(feeds)} subscription(s)")
 
+    def hideEvent(self, event):
+        """Podcast playback belongs to this tab; leaving pauses it."""
+        self.podcast_bar.pause()
+        super().hideEvent(event)
+
     def shutdown(self):
         self._shutting_down = True
-        for worker in (self._worker, self._download_worker):
+        self.podcast_bar.shutdown()
+        for worker in (self._worker, self._download_worker, self._import_worker):
             if worker is not None and worker.isRunning():
                 worker.cancel()
                 worker.wait(8000)
@@ -31267,17 +31936,25 @@ class MainWindow(QMainWindow):
         self.notify("Collection: %s" % cols[index]["name"])
 
     def _tab_changed(self, index):
-        """Music and audiobooks each get their own player and layout."""
-        is_audiobooks = self.tabs.widget(index) is self.audiobooks_tab
-        if is_audiobooks:
+        """Music, audiobooks and podcasts each get their own player and layout."""
+        widget = self.tabs.widget(index)
+        if widget is self.audiobooks_tab:
             # Entering this tab is a mode switch: music must not keep playing
             # underneath the audiobook layout. Pause it rather than clearing the
             # current track, so returning to Music can carry on where it was.
             self.player.pause_playback()
+            self.podcasts_tab.podcast_bar.pause()
             self.player.hide()
             self.audiobooks_tab.refresh()
+        elif widget is self.podcasts_tab:
+            # A podcast owns the speakers: neither the music nor a book plays on.
+            self.player.pause_playback()
+            self.audiobooks_tab.ab_player.pause()
+            self.player.hide()
+            self.podcasts_tab.refresh()
         else:
             self.audiobooks_tab.ab_player.pause()
+            self.podcasts_tab.podcast_bar.pause()
             self.player.show()
         self.config["tab"] = index
 

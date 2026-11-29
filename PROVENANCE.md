@@ -7,11 +7,15 @@ each asset came from.
 ## Ariance logo and app icon
 
 - **Full logo source:** `branding/ariance-logo.png`
+- **App icon source (1.34):** `branding/ariance-icon-1.34.png` (1024 × 1024 RGBA,
+  transparent) and its vector source `branding/ariance-icon-1.34.svg`, drawn by
+  Roger Barthares and digitised for 1.34 (variant 5, "aurora": a thin ring, a
+  cassette, and a ten-bar wave across both gaps).
 - **App icon source (1.27):** `branding/ariance-icon.png`, the cleaner circular mark
   supplied by the copyright holder (original file `Nebula Icon.png`,
   221 × 221 RGBA, transparent corners); renamed with the app in 1.30.
-- **App icon:** `ariance.png`, generated from `branding/ariance-icon.png` at
-  512 × 512.
+- **App icon:** `ariance.png`, generated from `branding/ariance-icon-1.34.png` at
+  512 × 512. From 1.27 to 1.33 it was generated from `branding/ariance-icon.png`.
 - **1.26 icon:** `ariance.png` was a crop of the purple circle in the full logo.
 - **Copyright:** Copyright (C) 2026 Roger Barthares.
 - **License:** distributed under GPL-3.0-only with the application.

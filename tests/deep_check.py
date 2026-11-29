@@ -173,7 +173,7 @@ dialog_calls = [
     and isinstance(node.func.value, ast.Name) and node.func.value.id == "QFileDialog"
     and node.func.attr.startswith("get")]
 check("every file dialog call passes the native chooser options",
-      len(dialog_calls) == 27 and all(
+      len(dialog_calls) == 29 and all(
           any(keyword.arg == "options" and isinstance(keyword.value, ast.Name)
               and keyword.value.id in {"FILE_DIALOG_OPTIONS", "DIRECTORY_DIALOG_OPTIONS"}
               for keyword in call.keywords)
@@ -188,14 +188,16 @@ launcher_assignments = [line.strip() for line in launcher.splitlines()
                         if line.strip().startswith(("XDG_CONFIG_HOME=", "XDG_DATA_HOME="))]
 check("the launcher leaves the desktop config and data homes alone",
       not launcher_assignments, launcher_assignments)
-check("version is 1.33.1", ariance.VERSION == "1.33.1", ariance.VERSION)
+check("version is 1.34", ariance.VERSION == "1.34", ariance.VERSION)
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 check("README title matches the version",
-      readme.startswith("# Ariance Music Center 1.33.1\n"), readme[:40])
-check("README has a 1.33.1 section", "## What's new in 1.33.1" in readme
+      readme.startswith("# Ariance Music Center 1.34\n"), readme[:40])
+check("README has a 1.34 section and keeps the 1.33.1 one",
+      "## What's new in 1.34" in readme
+      and "## What's new in 1.33.1" in readme
       and "## What's new in 1.33\n" in readme)
 build = open(os.path.join(ROOT, "packaging", "build-deb.sh"), encoding="utf-8").read()
-check("the package script builds 1.33.1", "\nV=1.33.1\n" in build, build[:200])
+check("the package script builds 1.34", "\nV=1.34\n" in build, build[:200])
 check("the package is named after the app", "PKG=ariance-music-center" in build, build[:200])
 
 # ------------------------------------------------------- the move from 1.29
@@ -1845,20 +1847,17 @@ check("Qt keeps the playback rates the audiobook bar offers",
       abs(rate_probe.playbackRate() - 1.75) < 0.001, rate_probe.playbackRate())
 rate_probe.deleteLater()
 
-# The strip's gauge is the same control as the audiobook bar's, reachable from the
-# music tab while a book is playing.
-strip_btn = w.library_tab.speed_strip_btn
-check("the far-left strip carries the audiobook speed gauge",
-      not strip_btn.icon().isNull() and strip_btn.menu() is not None)
-check("the strip's gauge lists every playback speed",
-      tuple(w.library_tab.speed_strip_actions) == ariance.AUDIOBOOK_SPEEDS,
-      tuple(w.library_tab.speed_strip_actions))
+# 1.34: the audiobook speed dial left the music strip. The rate lives in the
+# audiobook bar (and its menu) only, where the book it belongs to is shown.
+check("the music strip no longer carries the audiobook speed dial",
+      not hasattr(w.library_tab, "speed_strip_btn")
+      and not hasattr(w.library_tab, "speed_strip_actions"))
 abp = w.audiobooks_tab.ab_player
-abp.book = {"key": "strip-test", "title": "Strip"}
-w.library_tab.speed_strip_actions[1.1].trigger()
-check("the strip's gauge changes the audiobook speed", abp.speed == 1.1, abp.speed)
-check("the audiobook bar's own button follows the strip",
-      abp.speed_btn.text() == "1.1\u00d7", abp.speed_btn.text())
+abp.book = {"key": "bar-speed", "title": "Bar"}
+abp.set_speed(1.1)
+check("the audiobook bar still sets and shows the speed",
+      abp.speed == 1.1 and abp.speed_btn.text() == "1.1\u00d7",
+      (abp.speed, abp.speed_btn.text()))
 abp.book = {}
 abp.set_speed(1.0)
 
@@ -2668,6 +2667,21 @@ check("the episode-number style is offered as well",
       ariance.podcast_episode_relpath(episode, "Test Show",
                                       {"podcast_naming": "number_title",
                                        "podcast_show_folders": False}))
+layout_path = ariance.podcast_layout_relpath(
+    ariance.podcast_tag_fields({"title": "Episode", "artist": "Host",
+                                "album": "Season 2", "tracknumber": "3/12"},
+                               "raw.mp3"),
+    ariance.PODCAST_LAYOUT_DEFAULT, ".mp3")
+check("the default layout is artist / album / track - title",
+      layout_path == "Host/Season 2/03 - Episode.mp3", layout_path)
+check("an unknown layout token is dropped, not written into a name",
+      ariance.podcast_layout_relpath({"title": "Only"}, "%nothing%/%title%", ".mp3")
+      == "Only.mp3",
+      ariance.podcast_layout_relpath({"title": "Only"}, "%nothing%/%title%", ".mp3"))
+check("the Preferences preview shows the preset path",
+      ariance.podcast_layout_preview("%show%/%date% - %title%")
+      == "~/Music/Podcasts/Example Show/2026-11-21 - A Very Good Episode.mp3",
+      ariance.podcast_layout_preview("%show%/%date% - %title%"))
 merged = {"url": "https://example.com/feed.xml", "episodes": {}}
 ariance.podcast_merge_feed(merged, parsed, now=1000)
 merged["episodes"]["ep-1"]["played"] = True
@@ -2704,8 +2718,7 @@ def wait_until(condition, seconds=10.0):
     return bool(condition())
 
 w.config["podcast_folder"] = podcast_dir
-w.config["podcast_naming"] = "date_title"
-w.config["podcast_show_folders"] = True
+w.config["podcast_layout"] = "%show%/%date% - %title%"
 pod = w.podcasts_tab
 pod.subscribe(["file://" + podcast_feed_path])
 wait_until(lambda: pod._worker is None)
@@ -2714,6 +2727,16 @@ check("subscribing to a feed adds it with its episodes",
       and len(pod.store["feeds"][0]["episodes"]) == 1
       and pod.store["feeds"][0]["title"] == "Test Show"
       and not warnings, (pod.store["feeds"], warnings))
+check("the Podcasts header has Import and the list keeps Add",
+      pod.import_btn.text() == "Import" and pod.import_btn.menu() is not None
+      and [action.text() for action in pod.import_btn.menu().actions()]
+      == ["Import files…", "Import folder…"]
+      and pod.add_btn.text() == "Add…")
+check("the Podcasts tab has the audiobook-style player bar",
+      isinstance(pod.podcast_bar, ariance.PodcastBar)
+      and pod.podcast_bar.speed_btn.menu() is not None
+      and pod.podcast_bar.prev_btn.toolTip() == "Previous episode"
+      and not pod.podcast_bar.play_btn.icon().isNull())
 pod_feed = pod.store["feeds"][0]
 pod_key = next(iter(pod_feed["episodes"]))
 podcast_dest = os.path.join(podcast_dir, "Test Show",
@@ -2785,19 +2808,24 @@ check("directory results turn into subscribable shows",
       [row["feed"] for row in itunes] == ["https://example.com/found.xml"]
       and itunes[0]["episodes"] == 12, itunes)
 pod_prefs = ariance.PreferencesDialog(w.library_tab, w)
-check("Preferences has a Podcasts page with folder and naming options",
-      {"podcast_folder", "podcast_naming", "podcast_show_folders",
-       "podcast_delete_played", "podcast_check_on_open"} <= set(pod_prefs.widgets)
-      and [pod_prefs.widgets["podcast_naming"].itemData(i)
-           for i in range(pod_prefs.widgets["podcast_naming"].count())]
-      == [key for key, _label, _template in ariance.PODCAST_NAMINGS],
-      sorted(pod_prefs.widgets))
+check("Preferences has a Podcasts page with a folder and a layout",
+      {"podcast_folder", "podcast_layout", "podcast_delete_played",
+       "podcast_check_on_open"} <= set(pod_prefs.widgets)
+      and pod_prefs.widgets["podcast_layout"].text()
+      == w.config["podcast_layout"],
+      (sorted(pod_prefs.widgets),
+       pod_prefs.widgets.get("podcast_layout").text()
+       if "podcast_layout" in pod_prefs.widgets else None))
 pod_prefs.close()
 w.tabs.setCurrentWidget(w.podcasts_tab)
+app.processEvents()
 check("the Podcasts tab swaps in its own menu",
       w._menu_mode == "podcasts"
       and w._menu_sets["podcasts"][0].title() == "&Podcasts",
       (w._menu_mode, [menu.title() for menu in w._menu_sets["podcasts"]]))
+check("switching to Podcasts hides the music bar and shows the podcast bar",
+      w.player.isHidden() and not pod.podcast_bar.isHidden(),
+      (w.player.isHidden(), pod.podcast_bar.isHidden()))
 w.tabs.setCurrentWidget(w.library_tab)
 pod.tree.setCurrentItem(pod.tree.topLevelItem(0))
 pod.delete_selected()
@@ -2807,6 +2835,45 @@ check("deleting a download keeps the episode in the list",
       and pod.tree.topLevelItemCount() == 1,
       (os.path.exists(podcast_dest), pod_feed["episodes"][pod_key].get("downloaded"),
        pod.tree.topLevelItemCount()))
+
+# 1.34: Import moves a file into the podcast folder, lays it out from its tags,
+# and lists it beside the subscriptions instead of playing it from the music queue.
+import_src = os.path.join(HOME, "downloads", "field-recording.wav")
+os.makedirs(os.path.dirname(import_src), exist_ok=True)
+with wave.open(import_src, "wb") as fh:
+    fh.setnchannels(1)
+    fh.setsampwidth(2)
+    fh.setframerate(8000)
+    fh.writeframes(b"\x00\x00" * 800)
+w.config["podcast_layout"] = ariance.PODCAST_LAYOUT_DEFAULT
+pod.tree.setCurrentItem(None)
+pod._import_paths([import_src])
+wait_until(lambda: pod._import_worker is None)
+local_feed = ariance.podcast_find_feed(pod.store, ariance.PODCAST_IMPORT_FEED)
+local_episode = next(iter((local_feed or {}).get("episodes", {}).values()), {})
+imported_path = str(local_episode.get("downloaded") or "")
+check("Import moves a file into the podcast folder and lists it",
+      local_feed is not None and os.path.isfile(imported_path)
+      and imported_path.startswith(podcast_dir + os.sep)
+      and not os.path.exists(import_src) and not warnings,
+      (imported_path, os.path.exists(import_src), warnings))
+check("an untagged import still lands in the chosen layout",
+      imported_path
+      and os.path.relpath(imported_path, podcast_dir)
+      == os.path.join("Podcasts", "Podcasts", "field-recording.wav"),
+      os.path.relpath(imported_path, podcast_dir) if imported_path else "")
+w.config["podcast_layout"] = "%show%/%date% - %title%"
+music_queue = list(w.player.queue)
+played_in_bar = []
+real_load_episode = pod.podcast_bar.load_episode
+pod.podcast_bar.load_episode = lambda *args, **kwargs: played_in_bar.append((args, kwargs))
+pod._start_playback(local_feed, next(iter(local_feed["episodes"])), local_episode,
+                    imported_path)
+pod.podcast_bar.load_episode = real_load_episode
+check("an episode plays in the podcast bar, not the music queue",
+      len(played_in_bar) == 1 and list(w.player.queue) == music_queue
+      and played_in_bar[0][0][0] == imported_path,
+      (played_in_bar, w.player.queue == music_queue))
 QMessageBox.warning = real_warning
 
 # ---------------------------------------------------------------- session
