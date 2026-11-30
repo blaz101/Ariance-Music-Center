@@ -150,7 +150,7 @@ except ImportError:  # no multimedia module at all
 # ======================================================================
 APP_NAME = "Ariance Music Center"      # the full title, used in About and the desktop entry
 APP_SHORT = "Ariance"                 # short name used in menus and messages
-VERSION = "1.34"
+VERSION = "1.35"
 SOURCE_URL = "https://github.com/blaz101/Ariance-Music-Center"
 CONTACT_EMAIL = "roger.barthares@gmail.com"
 # Let the desktop provide its own file chooser. The native GTK/portal dialog follows
@@ -8571,6 +8571,7 @@ QLabel#Pill {{ background: {PILL_BG}; color: {PILL_TEXT}; border: 1px solid {PIL
 QLabel#Heading {{ font-size: 11pt; font-weight: bold; color: {TEXT}; }}
 QLabel#DiscHeading {{ font-size: 15px; font-weight: bold; color: {TEXT}; }}
 QLabel#Muted {{ color: {MUTED}; }}
+QLabel#Small {{ color: {MUTED}; font-size: 9pt; }}
 QLabel#Amber {{ color: {AMBER}; }}
 QLabel#ThemePreview {{ background: {PANEL}; color: {TEXT}; border-left: 4px solid {ACCENT};
     border-radius: 3px; padding: 8px 10px; }}
@@ -25326,14 +25327,18 @@ class SyncTab(QWidget):
         self._ready_in_flight = ""
         self._autosync_timer = QTimer(self, interval=4000, timeout=self._next_autosync)
 
-        # profiles list
+        # profiles list (left column): the list fills the space and New/Delete sit at
+        # its foot, level with the bottom of the file list on the right.
         self.plist = QListWidget()
         self.plist.setMaximumWidth(240)
         self.plist.currentRowChanged.connect(self._show_profile)
-        add, rem = QPushButton("New profile"), QPushButton("Delete")
+        add, rem = QPushButton("New"), QPushButton("Delete")
+        add.setToolTip("Create a sync profile")
+        rem.setToolTip("Delete the selected profile")
         add.clicked.connect(self.new_profile)
         rem.clicked.connect(self.delete_profile)
         lc = QVBoxLayout()
+        lc.setContentsMargins(0, 0, 0, 0)
         h = QLabel("Profiles")
         h.setObjectName("Heading")
         lc.addWidget(h)
@@ -25341,15 +25346,34 @@ class SyncTab(QWidget):
         row = QHBoxLayout()
         row.addWidget(add)
         row.addWidget(rem)
+        row.addStretch(1)
         lc.addLayout(row)
         left = QWidget()
         left.setLayout(lc)
+        left.setMaximumWidth(240)
 
-        # profile form
+        # 1.35: a compact two-column form. Everything a profile needs fits in a few
+        # rows above the plan, instead of one tall row per setting, and the target
+        # paths sit beside the filesystem they apply to.
+        def fit_combo(combo, chars):
+            """Keep a combo narrow; its popup still lists every choice in full."""
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(chars)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
         self.name = QLineEdit()
         self.device = QComboBox()
+        fit_combo(self.device, 18)
         self.device_status = QLabel()
-        self.device_status.setObjectName("Muted")
+        self.device_status.setObjectName("Small")
+        self.device_status.setWordWrap(True)
+        device_box = QWidget()
+        device_lay = QVBoxLayout(device_box)
+        device_lay.setContentsMargins(0, 0, 0, 0)
+        device_lay.setSpacing(2)
+        device_lay.addWidget(self.device)
+        device_lay.addWidget(self.device_status)
         self.sources_list = QListWidget()
         self.sources_list.setMaximumHeight(76)
         self.sources_list.setToolTip("Every folder this profile copies from, merged into "
@@ -25370,8 +25394,9 @@ class SyncTab(QWidget):
         source_lay.addLayout(source_btns)
         # iTunes calls this "Entire library" vs "Selected playlists, artists, albums…".
         self.selection_mode = QComboBox()
-        self.selection_mode.addItem("Selected items - choose what to sync", "selected")
-        self.selection_mode.addItem("Folder(s) - sync these folders", "folders")
+        self.selection_mode.addItem("Selected items", "selected")
+        self.selection_mode.addItem("Folder(s)", "folders")
+        fit_combo(self.selection_mode, 12)
         self.selection_mode.setToolTip("Choose what to sync, or switch to Folder(s) to "
                                        "copy everything below those folders. Mirror "
                                        "deletes the copies it wrote for items you "
@@ -25382,43 +25407,69 @@ class SyncTab(QWidget):
         self.selection_summary.setObjectName("Muted")
         self.source_label = QLabel("Folder(s) to sync")
         selection_row = QHBoxLayout()
-        selection_row.addWidget(self.selection_summary, 1)
+        selection_row.setContentsMargins(0, 0, 0, 0)
+        selection_row.setSpacing(6)
+        selection_row.addWidget(self.selection_summary)
         selection_row.addWidget(self.select_btn)
+        selection_row.addStretch(1)
+        self.selection_box = QWidget()
+        self.selection_box.setLayout(selection_row)
+        self.pick_box = QWidget()
+        pick_lay = QVBoxLayout(self.pick_box)
+        pick_lay.setContentsMargins(0, 0, 0, 0)
+        pick_lay.setSpacing(4)
+        pick_lay.addWidget(self.selection_box)
+        pick_lay.addWidget(self.source_label)
+        pick_lay.addWidget(self.source_box)
         self.target_button = QPushButton("Choose Target Folders")
         self.target_button.clicked.connect(self._choose_target_folders)
         self.target_summary = QLabel("")
-        self.target_summary.setObjectName("Muted")
+        self.target_summary.setObjectName("Small")
         self.target_summary.setWordWrap(True)
+        self.target_summary.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                          QSizePolicy.Policy.Preferred)
         self.target_summary.setToolTip("The actual device paths for music, audiobooks and "
                                        "podcasts, below the folder selected on the device.")
+        # The short form is what the row shows; the full rule stays in the tooltip and
+        # in the note under Device filesystem.
         self.mode = QComboBox()
         for k, v in MODES.items():
-            self.mode.addItem(v, k)
+            self.mode.addItem(v.split(" (", 1)[0], k)
+        fit_combo(self.mode, 8)
+        self.mode.setToolTip("Mirror makes the device match the library and deletes "
+                             "extras it wrote before. Update only copies new or changed "
+                             "files and never deletes.")
         self.method = QComboBox()
         for k, v in COMPARE_METHODS.items():
-            self.method.addItem(v, k)
-        self.method.setToolTip("Bit-by-bit reads every file on the device. Fast hash trusts the "
-                               "sync manifest; Verify content reads and hashes the device folder "
-                               "in full.")
+            self.method.addItem(v.split(" (", 1)[0], k)
+        fit_combo(self.method, 12)
+        self.method.setToolTip("Bit-by-bit reads every file on the device. Fast hash "
+                               "trusts the sync manifest; Verify content reads and hashes "
+                               "the device folder in full.")
         # The device's filesystem decides whether a file name may be altered on the way
         # over: exFAT and MTP store UTF-16 names unchanged, FAT32 cannot.
         self.filesystem = QComboBox()
         for k, v in FILESYSTEMS.items():
-            self.filesystem.addItem(v, k)
+            self.filesystem.addItem(v.split(" - ", 1)[0].split(" (", 1)[0], k)
+        fit_combo(self.filesystem, 8)
         self.filesystem_note = QLabel()
-        self.filesystem_note.setObjectName("Muted")
+        self.filesystem_note.setObjectName("Small")
+        self.filesystem_note.setWordWrap(True)
         # Force transcode: re-encode every file on its way to the device ("" is off).
         self.transcode = QComboBox()
         for k, (label, _ext) in TRANSCODE_CODECS.items():
-            self.transcode.addItem(label, k)
-        self.transcode.setToolTip("Re-encode every file on its way to this device. Off copies "
-                                  "each file as it is.")
+            self.transcode.addItem(label.split(" - ", 1)[0].split(" (", 1)[0], k)
+        fit_combo(self.transcode, 8)
+        self.transcode.setToolTip("Re-encode every file on its way to this device. Off "
+                                  "copies each file as it is.")
+        self.bitrate_label = QLabel("Bitrate")
         # The bitrate choices belong to the codec above; this is the same list Copy to
         # device uses, so a profile and a one-off copy encode identically.
         self.transcode_bitrate = QComboBox()
+        fit_combo(self.transcode_bitrate, 10)
         self.transcode_bitrate.setToolTip("The codec's bitrate, or its VBR quality when "
-                                          "available. Changing this re-encodes a device copy "
-                                          "on the next compare or sync.")
+                                          "available. Changing this re-encodes a device "
+                                          "copy on the next compare or sync.")
         self.audio_only = QCheckBox("Only audio files")
         self.include_lrc = QCheckBox("Include LRC files")
         self.include_lrc.setToolTip("Also copy the matching .lrc lyric file beside a "
@@ -25430,15 +25481,10 @@ class SyncTab(QWidget):
                                      "next time. Slower, especially over MTP, but it proves "
                                      "the transfer itself.")
         self.autosync = QCheckBox("Autosync")
-        form = QFormLayout()
-        form.addRow("Name", self.name)
-        dv = QHBoxLayout()
-        dv.addWidget(self.device, 1)
-        dv.addWidget(self.device_status)
-        form.addRow("Device", dv)
         # Presets are shared: choosing one fills in the settings below, and Save stores
         # them for every device. They describe how a device should look, not which one.
         self.preset = QComboBox()
+        fit_combo(self.preset, 12)
         self.preset.setToolTip("Saved settings shared by every device: the target folder, "
                                "the variant, the compare method, the filesystem, and any "
                                "transcode codec and bitrate.")
@@ -25450,29 +25496,6 @@ class SyncTab(QWidget):
         self.preset_delete = QPushButton("Delete")
         self.preset_delete.setToolTip("Delete the chosen preset")
         self.preset_delete.clicked.connect(self._delete_preset)
-        pr = QHBoxLayout()
-        pr.addWidget(self.preset, 1)
-        pr.addWidget(self.preset_save)
-        pr.addWidget(self.preset_delete)
-        form.addRow("Preset", pr)
-        form.addRow("What to sync", self.selection_mode)
-        form.addRow(self.source_label, self.source_box)
-        form.addRow("", selection_row)
-        form.addRow("Target folders", self.target_button)
-        form.addRow("", self.target_summary)
-        form.addRow("Device filesystem", self.filesystem)
-        form.addRow("", self.filesystem_note)
-        form.addRow("Force transcode", self.transcode)
-        self.bitrate_label = QLabel("Bitrate")
-        form.addRow(self.bitrate_label, self.transcode_bitrate)
-        form.addRow("Variant", self.mode)
-        form.addRow("Compare by", self.method)
-        form.addRow("", self.audio_only)
-        form.addRow("", self.include_lrc)
-        form.addRow("", self.verify_after)
-        form.addRow("", self.autosync)
-        box = QGroupBox("Profile")
-        box.setLayout(form)
         self.name.editingFinished.connect(self._store)
         for w in (self.device, self.mode, self.method, self.filesystem):
             w.currentIndexChanged.connect(self._store)
@@ -25483,6 +25506,87 @@ class SyncTab(QWidget):
         self.filesystem.currentIndexChanged.connect(self._filesystem_changed)
         for w in (self.audio_only, self.include_lrc, self.verify_after, self.autosync):
             w.toggled.connect(self._store)
+
+        filesystem_box = QWidget()
+        fs_lay = QVBoxLayout(filesystem_box)
+        fs_lay.setContentsMargins(0, 0, 0, 0)
+        fs_lay.setSpacing(2)
+        fs_row = QHBoxLayout()
+        fs_row.setContentsMargins(0, 0, 0, 0)
+        fs_row.setSpacing(8)
+        fs_row.addWidget(QLabel("Device filesystem"))
+        fs_row.addWidget(self.filesystem, 1)
+        fs_lay.addLayout(fs_row)
+        fs_lay.addWidget(self.filesystem_note)
+
+        targets_box = QWidget()
+        targets_lay = QVBoxLayout(targets_box)
+        targets_lay.setContentsMargins(0, 0, 0, 0)
+        targets_lay.setSpacing(0)
+        targets_lay.addWidget(self.target_summary)
+
+        row_name = QHBoxLayout()
+        row_name.setSpacing(8)
+        row_name.addWidget(QLabel("Name"))
+        row_name.addWidget(self.name, 3)
+        row_name.addSpacing(10)
+        row_name.addWidget(QLabel("Device"))
+        row_name.addWidget(device_box, 3)
+
+        row_preset = QHBoxLayout()
+        row_preset.setSpacing(8)
+        row_preset.addWidget(QLabel("Preset"))
+        row_preset.addWidget(self.preset, 2)
+        row_preset.addWidget(self.preset_save)
+        row_preset.addWidget(self.preset_delete)
+        row_preset.addSpacing(10)
+        row_preset.addWidget(QLabel("What to sync"))
+        row_preset.addWidget(self.selection_mode, 2)
+
+        row_pick = QHBoxLayout()
+        row_pick.setSpacing(10)
+        row_pick.addWidget(self.pick_box, 1)
+        row_pick.addWidget(self.target_button, 0, Qt.AlignmentFlag.AlignTop)
+
+        row_folders = QHBoxLayout()
+        row_folders.setSpacing(18)
+        row_folders.addWidget(filesystem_box, 2)
+        row_folders.addWidget(targets_box, 3)
+
+        row_transcode = QHBoxLayout()
+        row_transcode.setSpacing(8)
+        row_transcode.addWidget(QLabel("Force transcode"))
+        row_transcode.addWidget(self.transcode, 2)
+        row_transcode.addSpacing(10)
+        row_transcode.addWidget(self.bitrate_label)
+        row_transcode.addWidget(self.transcode_bitrate, 2)
+        row_transcode.addSpacing(10)
+        row_transcode.addWidget(QLabel("Sync variant"))
+        row_transcode.addWidget(self.mode, 2)
+
+        by_box = QWidget()
+        by_lay = QHBoxLayout(by_box)
+        by_lay.setContentsMargins(0, 0, 0, 0)
+        by_lay.setSpacing(8)
+        by_lay.addWidget(QLabel("Compare by"))
+        by_lay.addWidget(self.method, 1)
+        checks = QVBoxLayout()
+        checks.setSpacing(2)
+        for w in (self.audio_only, self.include_lrc, self.verify_after, self.autosync):
+            checks.addWidget(w)
+        row_compare = QHBoxLayout()
+        row_compare.setSpacing(18)
+        row_compare.addWidget(by_box, 1)
+        row_compare.addLayout(checks, 1)
+        row_compare.addStretch(1)
+
+        settings = QWidget()
+        settings_lay = QVBoxLayout(settings)
+        settings_lay.setContentsMargins(0, 0, 0, 0)
+        settings_lay.setSpacing(8)
+        for settings_row in (row_name, row_preset, row_pick, row_folders,
+                             row_transcode, row_compare):
+            settings_lay.addLayout(settings_row)
 
         self.compare_btn = QPushButton("Compare")
         self.compare_btn.setToolTip("Preview: build the plan and list every copy, update and "
@@ -25505,6 +25609,7 @@ class SyncTab(QWidget):
         self.verify_btn.clicked.connect(lambda: self.run(sync=False, force_verify=True))
         self.cancel_btn.clicked.connect(lambda: self.worker and self.worker.cancel())
         actions = QHBoxLayout()
+        actions.setSpacing(8)
         actions.addWidget(self.compare_btn)
         actions.addWidget(self.sync_btn)
         actions.addWidget(self.both_btn)
@@ -25548,7 +25653,8 @@ class SyncTab(QWidget):
         summary_row.addWidget(self.log_btn)
 
         rc = QVBoxLayout()
-        rc.addWidget(box)
+        rc.setSpacing(8)
+        rc.addWidget(settings)
         rc.addLayout(actions)
         rc.addWidget(self.progress)
         rc.addWidget(self.status)
@@ -25914,7 +26020,10 @@ class SyncTab(QWidget):
         self.transcode_bitrate.blockSignals(True)
         self.transcode_bitrate.clear()
         for m, value, label in choices:
-            self.transcode_bitrate.addItem(label, (m, value))
+            # The row shows the value, not the sentence: "V2 · 190 kbps".
+            short = (label.replace(" \u2014 about", " \u00b7").replace(" (CBR)", "")
+                          .replace(" (VBR)", "").replace("(VBR)", "").strip())
+            self.transcode_bitrate.addItem(short, (m, value))
         if mode is None:
             wanted = TRANSCODE_DEFAULTS.get(codec)
         else:
@@ -26170,8 +26279,8 @@ class SyncTab(QWidget):
     def _target_summary(profile):
         def full(folder):
             return "/".join(part for part in (profile.target, folder) if part) or "device root"
-        return (f"Music: {full(profile.music_folder)}  ·  "
-                f"Audiobooks: {full(profile.audiobook_folder)}  ·  "
+        return (f"Music: {full(profile.music_folder)}\n"
+                f"Audiobooks: {full(profile.audiobook_folder)}\n"
                 f"Podcasts: {full(profile.podcast_folder)}")
 
     def _choose_target_folders(self):

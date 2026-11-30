@@ -1,4 +1,8 @@
-# Ariance Music Center 1.34
+# Ariance Music Center 1.35
+
+## What's new in 1.35
+
+- Sync tab: compact settings above the file list
 
 ## What's new in 1.34
 

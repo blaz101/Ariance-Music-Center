@@ -6,7 +6,7 @@
 # the X11/font/audio helper libraries, so the package needs no distro Qt.
 set -euo pipefail
 
-V=1.34
+V=1.35
 PKG=ariance-music-center
 ARCH=amd64
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

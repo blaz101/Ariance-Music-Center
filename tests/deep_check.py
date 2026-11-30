@@ -188,16 +188,17 @@ launcher_assignments = [line.strip() for line in launcher.splitlines()
                         if line.strip().startswith(("XDG_CONFIG_HOME=", "XDG_DATA_HOME="))]
 check("the launcher leaves the desktop config and data homes alone",
       not launcher_assignments, launcher_assignments)
-check("version is 1.34", ariance.VERSION == "1.34", ariance.VERSION)
+check("version is 1.35", ariance.VERSION == "1.35", ariance.VERSION)
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 check("README title matches the version",
-      readme.startswith("# Ariance Music Center 1.34\n"), readme[:40])
-check("README has a 1.34 section and keeps the 1.33.1 one",
-      "## What's new in 1.34" in readme
+      readme.startswith("# Ariance Music Center 1.35\n"), readme[:40])
+check("README has a 1.35 section and keeps the 1.34 one",
+      "## What's new in 1.35" in readme
+      and "## What's new in 1.34" in readme
       and "## What's new in 1.33.1" in readme
       and "## What's new in 1.33\n" in readme)
 build = open(os.path.join(ROOT, "packaging", "build-deb.sh"), encoding="utf-8").read()
-check("the package script builds 1.34", "\nV=1.34\n" in build, build[:200])
+check("the package script builds 1.35", "\nV=1.35\n" in build, build[:200])
 check("the package is named after the app", "PKG=ariance-music-center" in build, build[:200])
 
 # ------------------------------------------------------- the move from 1.29
