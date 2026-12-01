@@ -7,6 +7,7 @@
 - Removed unnecessary notifications
 - Added a notification/widget combining all device sync notifications
 - Improved sync preview
+- Fixed a bug in syncs
 
 ## What's new in 1.34
 
