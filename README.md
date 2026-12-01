@@ -5,6 +5,7 @@
 - Sync tab: compact settings above the file list
 - Media controls follow the current track
 - No "Playing" notification for every track
+- One notification per device, updated as it syncs
 
 ## What's new in 1.34
 

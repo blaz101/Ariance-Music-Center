@@ -26475,6 +26475,21 @@ class SyncTab(QWidget):
         if win is not None and hasattr(win, "notify"):
             win.notify(message)
 
+    def _device_notify(self, profile, message, timeout=5000, status=None):
+        """Update this device's one notification instead of stacking another."""
+        win = self.window()
+        if win is None or not hasattr(win, "device_notify"):
+            return
+        dev = self._device_of(profile)
+        if dev is not None:
+            name = dev.name
+        elif profile.device_id.startswith("folder:"):
+            path = profile.device_id[len("folder:"):].rstrip("/")
+            name = os.path.basename(path) or path
+        else:
+            name = "the device"
+        win.device_notify(profile.device_id, name, message, timeout, status)
+
     def _next_autosync(self):
         if self.worker and self.worker.isRunning():
             return
@@ -26489,7 +26504,8 @@ class SyncTab(QWidget):
                     name = dev.name if dev else "the device"
                     self.log.appendPlainText(
                         f"- Waiting for {name}: switch the phone to file transfer -")
-                    self._notify(f"Autosync {prof.name}: waiting for {name}")
+                    self._device_notify(prof, "Waiting for file transfer", timeout=0,
+                                        status=f"Autosync {prof.name}: waiting for {name}")
                     self.activity.emit(f"Waiting for {name}")
                 break
             devices = getattr(self.window(), "devices_tab", None)
@@ -26501,7 +26517,7 @@ class SyncTab(QWidget):
             self.autosync_queue.pop(0)
             self._autosync_waiting.discard(prof.id)
             self.log.appendPlainText(f"- Autosync: {prof.name} -")
-            self._notify(f"Autosyncing {prof.name}…")
+            self._device_notify(prof, f"Syncing {prof.name}…", timeout=0)
             self.run(sync=True, profile=prof, auto=True)
             return
         if waiting:
@@ -26721,7 +26737,9 @@ class SyncTab(QWidget):
             self.plan = None
             msg = f"{p.name}: sync finished" + (f" with {errors} error(s)" if errors else "")
             self.log.appendPlainText(msg)
-            self._notify(msg)
+            self._device_notify(
+                p, "Sync finished" + (f" with {errors} error(s)" if errors else ""),
+                timeout=6000, status=msg)
         else:
             self.plan = plan
             self.plan_profile = p.id
@@ -26755,6 +26773,9 @@ class SyncTab(QWidget):
         if devices is not None:
             devices.busy_changed()
         last = trace.strip().splitlines()[-1] if trace.strip() else "unknown error"
+        if sync:      # only a sync raised a card; leave a finished one alone
+            self._device_notify(p, f"Sync failed: {last}", timeout=8000,
+                                status=f"{p.name}: sync failed — {last}")
         QMessageBox.warning(self, "Sync failed", last)
 
     def _task_reason(self, p, sync, reuse_plan, force_verify, auto):
@@ -31091,6 +31112,59 @@ def saved_size_fills_screen(w, h, avail):
     return w >= avail.width() * 0.95 and h >= avail.height() * 0.9
 
 
+# ---------------- desktop notifications ----------------
+# One card per device means the notification server must replace it in place,
+# which needs the previous notification's id handed back as Notify's uint
+# replaces_id. PySide6 cannot send a uint argument (PYSIDE-1904), so the call goes
+# through gdbus: it ships with GLib on the desktops this app runs on, and it works
+# from the AppImage's bundled Python too.
+NOTIFY_SERVICE = "org.freedesktop.Notifications"
+NOTIFY_PATH = "/org/freedesktop/Notifications"
+NOTIFY_IFACE = "org.freedesktop.Notifications"
+NOTIFY_CMD = shutil.which("gdbus")
+# The desktop file both packages install, so GNOME shows the app's name and icon
+# on the card instead of gdbus'.
+NOTIFY_HINTS = '{"desktop-entry": <"ariance-music-center">}'
+
+
+def _notify_call(method, *args):
+    return [NOTIFY_CMD, "call", "--session", "--dest", NOTIFY_SERVICE,
+            "--object-path", NOTIFY_PATH, "--method", f"{NOTIFY_IFACE}.{method}",
+            *args]
+
+
+def _notify_text(value):
+    """Quote a string the way gdbus' GVariant parser reads it."""
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def send_replaceable_notification(summary, body, replace_id=0, timeout=5000):
+    """Show a desktop notification, returning the id that replaces it next time."""
+    if not NOTIFY_CMD:
+        return 0
+    try:
+        done = subprocess.run(
+            _notify_call("Notify", _notify_text(APP_NAME), str(int(replace_id)),
+                         _notify_text(ICON_FILE), _notify_text(summary),
+                         _notify_text(body), "[]", NOTIFY_HINTS, str(int(timeout))),
+            capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    match = re.search(r"uint32\s+(\d+)", done.stdout)
+    return int(match.group(1)) if match else 0
+
+
+def close_notification(note_id):
+    """Take a notification back out of the desktop's list (device unplugged)."""
+    if not NOTIFY_CMD or not note_id:
+        return
+    try:
+        subprocess.run(_notify_call("CloseNotification", str(int(note_id))),
+                       capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -31588,6 +31662,37 @@ class MainWindow(QMainWindow):
             self.library_tab.add_folder()
 
     # ---------------- devices ----------------
+    def device_notify(self, device_id, device_name, message, timeout=5000, status=None):
+        """One notification per device, replaced in place as its sync moves on."""
+        notes = getattr(self, "_device_notes", None)
+        if notes is None:
+            notes = self._device_notes = {}
+        key = device_id or device_name or APP_SHORT
+        name = device_name or APP_SHORT
+        note_id = notes.get(key, 0)
+        self.statusBar().showMessage(status or f"{name}: {message}", 6000)
+        # A card the user has already seen must stay truthful while the window is
+        # focused; a new one is not raised over the app the user is working in.
+        if self.isActiveWindow() and not note_id:
+            return
+        shown = send_replaceable_notification(name, message, note_id, timeout)
+        if shown:
+            notes[key] = shown
+            return
+        # No notification server: fall back to the tray balloon, as before.
+        tray = getattr(self, "_tray", None)
+        if tray is not None and tray.isVisible():
+            tray.showMessage(name, message, QSystemTrayIcon.MessageIcon.Information,
+                             timeout or 4000)
+
+    def close_device_notification(self, device_id):
+        notes = getattr(self, "_device_notes", None)
+        if not notes:
+            return
+        note_id = notes.pop(device_id, 0)
+        if note_id:
+            close_notification(note_id)
+
     def poll_devices(self):
         devices = detect_devices()
         ids = {d.id: d for d in devices}
@@ -31603,6 +31708,7 @@ class MainWindow(QMainWindow):
             self.sync_tab.refresh_status()
             return
         new = [d for i, d in ids.items() if i not in self._known]
+        gone = [i for i in self._known if i not in ids]
         first = not self._polled
         self._polled = True
         self._known = ids
@@ -31616,7 +31722,9 @@ class MainWindow(QMainWindow):
         self.sync_tab.set_devices(listed, new if (new or first) else ())
         self.devices_tab.set_devices(listed)
         for d in new:
-            self.notify(f"Connected: {d.name}")
+            self.device_notify(d.id, d.name, "Connected", 4000)
+        for device_id in gone:
+            self.close_device_notification(device_id)
 
     def notify(self, msg):
         self.statusBar().showMessage(msg, 6000)
