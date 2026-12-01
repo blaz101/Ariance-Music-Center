@@ -14628,8 +14628,7 @@ try:
     from PySide6.QtDBus import (QDBusAbstractAdaptor as _QDBusAbstractAdaptor,
                                 QDBusConnection as _QDBusConnection,
                                 QDBusMessage as _QDBusMessage,
-                                QDBusObjectPath as _QDBusObjectPath,
-                                QDBusVariant as _QDBusVariant)
+                                QDBusObjectPath as _QDBusObjectPath)
     MPRIS_AVAILABLE = True
 except ImportError:
     pass
@@ -15151,8 +15150,10 @@ class MprisServer(QObject):
     def _flush_props(self):
         if not self.available or not self._pending:
             return
-        changed = {key: _QDBusVariant(value)
-                   for key, value in self._pending.items()}
+        # a{sv} gives each entry its variant on the wire already: wrapping the values
+        # here sent variant-inside-variant, which media controls cannot read, so the
+        # desktop kept the first track while the app's own properties said otherwise.
+        changed = dict(self._pending)
         self._pending.clear()
         message = _QDBusMessage.createSignal(
             MPRIS_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged")
@@ -25474,6 +25475,11 @@ class SyncTab(QWidget):
         self.include_lrc = QCheckBox("Include LRC files")
         self.include_lrc.setToolTip("Also copy the matching .lrc lyric file beside a "
                                     "selected audio file.")
+        self.lrc_count = QLabel("")
+        self.lrc_count.setObjectName("Small")
+        self.lrc_count.setToolTip("How many .lrc lyric files this profile copies with the audio")
+        self.lrc_count.setVisible(False)
+        self.include_lrc.toggled.connect(self._update_lrc_count)
         self.verify_after = QCheckBox("Verify copies after sync")
         self.verify_after.setToolTip("Read every file this run copies back from the device "
                                      "and compare its SHA-256 with the bytes that were sent. "
@@ -25572,8 +25578,16 @@ class SyncTab(QWidget):
         by_lay.addWidget(self.method, 1)
         checks = QVBoxLayout()
         checks.setSpacing(2)
-        for w in (self.audio_only, self.include_lrc, self.verify_after, self.autosync):
-            checks.addWidget(w)
+        lrc_row = QHBoxLayout()
+        lrc_row.setContentsMargins(0, 0, 0, 0)
+        lrc_row.setSpacing(6)
+        lrc_row.addWidget(self.include_lrc)
+        lrc_row.addWidget(self.lrc_count)
+        lrc_row.addStretch(1)
+        checks.addWidget(self.audio_only)
+        checks.addLayout(lrc_row)
+        checks.addWidget(self.verify_after)
+        checks.addWidget(self.autosync)
         row_compare = QHBoxLayout()
         row_compare.setSpacing(18)
         row_compare.addWidget(by_box, 1)
@@ -26101,6 +26115,7 @@ class SyncTab(QWidget):
             self._fill_presets()
         self.table.setRowCount(0)
         self.plan = None
+        self._update_lrc_count()
 
     def _store(self):
         p = self.current()
@@ -26228,16 +26243,19 @@ class SyncTab(QWidget):
                            for i in range(self.sources_list.count())]:
             self.sources_list.addItem(d)
             self._store()
+            self._update_lrc_count()
 
     def _remove_source(self):
         row = self.sources_list.currentRow()
         if row >= 0:
             self.sources_list.takeItem(row)
             self._store()
+            self._update_lrc_count()
 
     def _selection_mode_changed(self, _index=0):
         self._update_sync_mode()
         self._store()
+        self._update_lrc_count()
 
     def _update_sync_mode(self):
         selected = (self.selection_mode.currentData() or "folders") == "selected"
@@ -26254,6 +26272,39 @@ class SyncTab(QWidget):
             f"{count} item{'s' if count != 1 else ''} selected" if count
             else "No items selected yet")
         self.select_btn.setEnabled(p is not None)
+
+    def _lrc_count(self):
+        """How many .lrc files this profile's current selection brings along."""
+        p = self.current()
+        if p is None or not self.include_lrc.isChecked():
+            return 0
+        if getattr(p, "selection_mode", "folders") == "selected":
+            rels = set()
+            for entry in getattr(p, "selection", None) or []:
+                if not isinstance(entry, dict):
+                    continue
+                path, rel = entry.get("path"), entry.get("rel")
+                if not path or not rel or is_lrc(path) or not os.path.isfile(path):
+                    continue
+                if p.audio_only and not profile_is_media(p, path):
+                    continue
+                lrc = _lrc_sidecar(path)
+                if lrc:
+                    rels.add(_sibling_rel(rel, lrc))
+            return len(rels)
+        return sum(1 for root in profile_sources(p)
+                   for rel in _walk_local(root, True, True) if is_lrc(rel))
+
+    def _update_lrc_count(self):
+        """Show (52) beside Include LRC files, so the profile says what it sends."""
+        p = self.current()
+        show = p is not None and self.include_lrc.isChecked()
+        count = self._lrc_count() if show else 0
+        self.lrc_count.setVisible(show)
+        self.lrc_count.setText(f"({count})" if show else "")
+        self.lrc_count.setToolTip(
+            f"{count} .lrc lyric file{'s' if count != 1 else ''} copied with this profile"
+            if show else "How many .lrc lyric files this profile copies with the audio")
 
     def choose_sync_items(self):
         p = self.current()
@@ -26272,6 +26323,7 @@ class SyncTab(QWidget):
             max(self.selection_mode.findData("selected"), 0))
         self.selection_mode.blockSignals(False)
         self._update_sync_mode()
+        self._update_lrc_count()
         self.plan = None
         self._notify(f"{len(p.selection)} item(s) chosen for syncing")
 
