@@ -26618,7 +26618,7 @@ class SyncTab(QWidget):
                 # Compare+Sync and autosync have just compared: put the list on screen
                 # before the first file is touched, then let _done redraw it with the
                 # results. A plan the user already reviewed is on screen already.
-                self.plan_ready.emit((plan, p.method, verify, p.target))
+                self.plan_ready.emit((plan, p, verify))
             return plan, execute(p, b, plan, prog, log, cancel,
                                  verify=bool(getattr(p, "verify_after", False)))
 
@@ -26640,8 +26640,8 @@ class SyncTab(QWidget):
         self.worker = Worker(job, self)
         self.worker.progress.connect(self._on_progress)
         self.worker.log.connect(self.log.appendPlainText)
-        self.worker.done.connect(lambda r: self._done(r, sync, p))
-        self.worker.failed.connect(lambda e: self._failed(e, sync, p))
+        self.worker.done.connect(lambda r: self._done(r, sync, p, force_verify))
+        self.worker.failed.connect(lambda e: self._failed(e, sync, p, force_verify))
         for w in (self.compare_btn, self.sync_btn, self.both_btn, self.verify_btn):
             w.setEnabled(False)
         self.cancel_btn.setEnabled(True)
@@ -26651,11 +26651,22 @@ class SyncTab(QWidget):
         else:
             self._set_busy("compare" if not sync else ("sync" if reuse_plan else "both"))
         self.activity.emit(f"{p.name} 0%")
-        if sync:
-            # A manual sync claims the device here; autosync reaches this point too, so
-            # the card starts on "Syncing" only once the run really begins.
-            self._device_notify(p, f"Syncing {p.name}\u2026", timeout=0)
+        # Every run that owns the device says so on that device's one card. A run that
+        # compares first starts on "Comparing" and moves on to "Syncing" when the list
+        # is ready, so the card never claims to be copying during the comparison.
+        self._device_notify(p, self._start_stage(p, sync, reuse_plan, force_verify),
+                            timeout=0)
         self.worker.start()
+
+    @staticmethod
+    def _start_stage(p, sync, reuse_plan, force_verify):
+        """The first line on the device card for the run that is starting."""
+        name = p.name or p.device_id
+        if force_verify:
+            return f"Verifying {name}\u2026"
+        if sync and reuse_plan:
+            return f"Syncing {name}\u2026"
+        return f"Comparing {name}\u2026"
 
     def _set_busy(self, kind):
         """Blue for the task that is running, plain grey for everything else."""
@@ -26685,7 +26696,7 @@ class SyncTab(QWidget):
         self._set_busy(None)
         self.activity.emit("")
 
-    def _done(self, result, sync, p):
+    def _done(self, result, sync, p, force_verify=False):
         stopped = bool(self.worker is not None and getattr(self.worker, "_cancel", False))
         self._idle()
         self._finish_progress(stopped)
@@ -26745,11 +26756,11 @@ class SyncTab(QWidget):
         save_profiles(self.profiles)
         if sync:
             self.plan = None
-            msg = f"{p.name}: sync finished" + (f" with {errors} error(s)" if errors else "")
+            outcome = ("Sync stopped" if stopped else
+                       "Sync finished" + (f" with {errors} error(s)" if errors else ""))
+            msg = f"{p.name}: {outcome[0].lower()}{outcome[1:]}"
             self.log.appendPlainText(msg)
-            self._device_notify(
-                p, "Sync finished" + (f" with {errors} error(s)" if errors else ""),
-                timeout=6000, status=msg)
+            self._device_notify(p, outcome, timeout=6000, status=msg)
         else:
             self.plan = plan
             self.plan_profile = p.id
@@ -26765,6 +26776,25 @@ class SyncTab(QWidget):
                               f"{matches} match the library exactly")
                 self.log.appendPlainText(f"- Verify content: {detail}; "
                                          f"the manifest records what was read -")
+            # A comparison and a verify own the device too, so they end on the same
+            # card as a sync instead of only in the status bar.
+            label = "Verify" if force_verify else "Compare"
+            if stopped:
+                outcome = f"{label} stopped"
+            elif force_verify:
+                if files == 0:
+                    detail = "nothing on the device to read"
+                elif unreadable:
+                    detail = f"{read} of {files} read, {unreadable} unreadable"
+                else:
+                    detail = f"{files} file(s) read, {matches} match"
+                outcome = f"{label} finished \u00b7 {detail}"
+            else:
+                summary = self._plan_summary(plan, p.method, verify)
+                outcome = f"{label} finished \u00b7 {summary}"
+            msg = f"{p.name}: {outcome[0].lower()}{outcome[1:]}"
+            self.log.appendPlainText(msg)
+            self._device_notify(p, outcome, timeout=6000, status=msg)
         devices = getattr(self.window(), "devices_tab", None)
         self._release_device()
         self._refresh_device_status()
@@ -26772,7 +26802,7 @@ class SyncTab(QWidget):
         if devices is not None:
             devices.busy_changed()
 
-    def _failed(self, trace, sync, p):
+    def _failed(self, trace, sync, p, force_verify=False):
         self._idle()
         self._finish_progress(failed=True)
         self.log.appendPlainText(trace)
@@ -26783,10 +26813,10 @@ class SyncTab(QWidget):
         if devices is not None:
             devices.busy_changed()
         last = trace.strip().splitlines()[-1] if trace.strip() else "unknown error"
-        if sync:      # only a sync raised a card; leave a finished one alone
-            self._device_notify(p, f"Sync failed: {last}", timeout=8000,
-                                status=f"{p.name}: sync failed — {last}")
-        QMessageBox.warning(self, "Sync failed", last)
+        label = "Verify" if force_verify else "Sync" if sync else "Compare"
+        self._device_notify(p, f"{label} failed: {last}", timeout=8000,
+                            status=f"{p.name}: {label.lower()} failed — {last}")
+        QMessageBox.warning(self, f"{label} failed", last)
 
     def _task_reason(self, p, sync, reuse_plan, force_verify, auto):
         """What to say while this task owns the device, in the Devices tab and here."""
@@ -26883,8 +26913,10 @@ class SyncTab(QWidget):
         """Draw the changes a sync is about to make, before it makes them."""
         if self.worker is None or not self.worker.isRunning():
             return      # the run finished or was replaced before this reached the window
-        plan, method, verify, target = data
-        self._show_plan(plan, method, verify, preview=True, target=target)
+        plan, p, verify = data
+        self._show_plan(plan, p.method, verify, preview=True, target=p.target)
+        # The comparison is done and the copy is next: move the device's card on.
+        self._device_notify(p, f"Syncing {p.name or p.device_id}\u2026", timeout=0)
 
     def _show_plan(self, plan, method="bytes", verify=False, preview=False, target=""):
         """Draw the plan in titled groups, so a big list says what changed at a glance.
