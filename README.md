@@ -2,10 +2,11 @@
 
 ## What's new in 1.35
 
-- Sync tab: compact settings above the file list
-- Media controls follow the current track
-- No "Playing" notification for every track
-- One notification per device, updated as it syncs
+- Improved Sync tab UI
+- Better "now playing" notification/widget
+- Removed unnecessary notifications
+- Added a notification/widget combining all device sync notifications
+- Improved sync preview
 
 ## What's new in 1.34
 

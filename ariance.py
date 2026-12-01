@@ -25308,6 +25308,7 @@ class SyncTargetsDialog(QDialog):
 
 class SyncTab(QWidget):
     activity = Signal(str)          # "Profile 42%" while a task runs, "" when idle
+    plan_ready = Signal(object)     # what a sync is about to change, sent before it does
 
     def __init__(self, config, library=None, parent=None):
         super().__init__(parent)
@@ -25319,6 +25320,7 @@ class SyncTab(QWidget):
         self.plan = None
         self.worker = None
         self.autosync_queue = []
+        self.plan_ready.connect(self._show_run_preview)
         self._autosync_waiting = set()
         self._active = None
         self.plan_profile = None  # id of the profile the reviewed plan belongs to
@@ -26612,6 +26614,11 @@ class SyncTab(QWidget):
                 self._verify_stats = stats
             if not sync or cancel():
                 return plan, None
+            if reviewed is None:
+                # Compare+Sync and autosync have just compared: put the list on screen
+                # before the first file is touched, then let _done redraw it with the
+                # results. A plan the user already reviewed is on screen already.
+                self.plan_ready.emit((plan, p.method, verify, p.target))
             return plan, execute(p, b, plan, prog, log, cancel,
                                  verify=bool(getattr(p, "verify_after", False)))
 
@@ -26871,6 +26878,13 @@ class SyncTab(QWidget):
             "files": files[:500],
         }
         log_sync_run(profile, entry, self._log_keep())
+
+    def _show_run_preview(self, data):
+        """Draw the changes a sync is about to make, before it makes them."""
+        if self.worker is None or not self.worker.isRunning():
+            return      # the run finished or was replaced before this reached the window
+        plan, method, verify, target = data
+        self._show_plan(plan, method, verify, preview=True, target=target)
 
     def _show_plan(self, plan, method="bytes", verify=False, preview=False, target=""):
         """Draw the plan in titled groups, so a big list says what changed at a glance.
