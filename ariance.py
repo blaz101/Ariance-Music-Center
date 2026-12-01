@@ -26517,7 +26517,6 @@ class SyncTab(QWidget):
             self.autosync_queue.pop(0)
             self._autosync_waiting.discard(prof.id)
             self.log.appendPlainText(f"- Autosync: {prof.name} -")
-            self._device_notify(prof, f"Syncing {prof.name}…", timeout=0)
             self.run(sync=True, profile=prof, auto=True)
             return
         if waiting:
@@ -26645,6 +26644,10 @@ class SyncTab(QWidget):
         else:
             self._set_busy("compare" if not sync else ("sync" if reuse_plan else "both"))
         self.activity.emit(f"{p.name} 0%")
+        if sync:
+            # A manual sync claims the device here; autosync reaches this point too, so
+            # the card starts on "Syncing" only once the run really begins.
+            self._device_notify(p, f"Syncing {p.name}\u2026", timeout=0)
         self.worker.start()
 
     def _set_busy(self, kind):
@@ -31122,9 +31125,12 @@ NOTIFY_SERVICE = "org.freedesktop.Notifications"
 NOTIFY_PATH = "/org/freedesktop/Notifications"
 NOTIFY_IFACE = "org.freedesktop.Notifications"
 NOTIFY_CMD = shutil.which("gdbus")
-# The desktop file both packages install, so GNOME shows the app's name and icon
-# on the card instead of gdbus'.
-NOTIFY_HINTS = '{"desktop-entry": <"ariance-music-center">}'
+# No hints on purpose. Giving GNOME the desktop entry makes it attribute the card to
+# the app, and it then throws the card away as soon as the sending process leaves the
+# bus - gdbus exits after every call, so the card was gone before it could be seen and
+# the next call had one less id to replace. Without it the card lives on and still
+# takes its name and icon from the arguments below.
+NOTIFY_HINTS = "{}"
 
 
 def _notify_call(method, *args):
@@ -31671,10 +31677,9 @@ class MainWindow(QMainWindow):
         name = device_name or APP_SHORT
         note_id = notes.get(key, 0)
         self.statusBar().showMessage(status or f"{name}: {message}", 6000)
-        # A card the user has already seen must stay truthful while the window is
-        # focused; a new one is not raised over the app the user is working in.
-        if self.isActiveWindow() and not note_id:
-            return
+        # Raised even while the window is focused: a sync is started and watched in
+        # the app, so a card hidden there would never be seen. There is one card per
+        # device and it is replaced in place, so this does not stack up.
         shown = send_replaceable_notification(name, message, note_id, timeout)
         if shown:
             notes[key] = shown
