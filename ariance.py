@@ -26008,6 +26008,16 @@ class SyncTab(QWidget):
         """Explain the chosen mode, and offer verification only where it adds certainty."""
         method = self.method.currentData() or "bytes"
         p = self.current()
+        if p is not None and p.transcode:
+            self.method.setToolTip(
+                "Force transcode is on: the device copies are encodes, so Bit-by-bit "
+                "matches them by the source bytes and encode setting in the sync "
+                "manifest instead of reading them back. Fast hash uses the same "
+                "manifest.")
+        else:
+            self.method.setToolTip(
+                "Bit-by-bit reads every file on the device. Fast hash trusts the sync "
+                "manifest; Verify content reads and hashes the device folder in full.")
         # Fast hash is the only mode where reading the device adds proof; Bit-by-bit
         # always reads it, so the button would be redundant there. A forced transcode
         # makes the device file a lossy encode, so source bytes cannot verify it; the
@@ -26595,7 +26605,8 @@ class SyncTab(QWidget):
         self._verify_used = verify
         if not reuse_plan:
             self._verify_stats = {}
-        if p.method == "bytes" and getattr(b.device, "kind", "") == "mtp":
+        if (p.method == "bytes" and not p.transcode
+                and getattr(b.device, "kind", "") == "mtp"):
             self.log.appendPlainText("- Bit-by-bit reads every file on the phone in full; "
                                      "this can take a while -")
 
@@ -26707,9 +26718,15 @@ class SyncTab(QWidget):
         read = int(stats.get("device_read") or 0)
         unreadable = int(stats.get("device_unreadable") or 0)
         matches = int(stats.get("matches") or 0)
-        self._show_plan(plan, p.method, verify, preview=not sync, target=p.target)
+        self._show_plan(plan, p.method, verify, preview=not sync, target=p.target,
+                        transcode=bool(p.transcode))
         # Say plainly how much the equal results were checked, never more than was done.
-        if p.method == "bytes":
+        if p.transcode:
+            self.status.setText(
+                "Force transcode: matched files are encodes, so a match means the sync "
+                "manifest records this file's bytes and encode setting - the device "
+                "copies were not read back.")
+        elif p.method == "bytes":
             self.status.setText("Bit-by-bit: every matched file was compared byte for byte.")
         elif verify:
             if files == 0:
@@ -26749,8 +26766,9 @@ class SyncTab(QWidget):
                 if sync:
                     q.last_sync = stamp
                     q.last_sync_method = p.method
-                if not stopped and (p.method == "bytes"
-                                    or (verify and files and not unreadable)):
+                if not stopped and not p.transcode and (p.method == "bytes"
+                                                        or (verify and files
+                                                            and not unreadable)):
                     # every device copy this pass looked at was read and checked
                     q.last_verified = stamp
         save_profiles(self.profiles)
@@ -26790,7 +26808,8 @@ class SyncTab(QWidget):
                     detail = f"{files} file(s) read, {matches} match"
                 outcome = f"{label} finished \u00b7 {detail}"
             else:
-                summary = self._plan_summary(plan, p.method, verify)
+                summary = self._plan_summary(plan, p.method, verify,
+                                             transcode=bool(p.transcode))
                 outcome = f"{label} finished \u00b7 {summary}"
             msg = f"{p.name}: {outcome[0].lower()}{outcome[1:]}"
             self.log.appendPlainText(msg)
@@ -26863,7 +26882,7 @@ class SyncTab(QWidget):
             return bool(self.plan_verify)
         return bool(force) and p.method == "hash" and not p.transcode and not auto
 
-    def _plan_summary(self, plan, method="bytes", verify=False):
+    def _plan_summary(self, plan, method="bytes", verify=False, transcode=False):
         """One line of counts, for the summary above the list and for the log."""
         counts = {}
         extras = 0
@@ -26874,7 +26893,11 @@ class SyncTab(QWidget):
         # A device file the library does not claim is not an "equal" file, even when it
         # was adopted: it is an extra the scan found.
         equal = sum(1 for a in plan if a.kind == "equal" and not a.extra)
-        if method == "hash":
+        if transcode:
+            # The device copy is an encode: the manifest records the source bytes and the
+            # setting it was made with, but the device file itself was not read.
+            equal_label = f"Equal {equal} (encode, not read back)"
+        elif method == "hash":
             equal_label = (f"Equal {equal} (content-verified)" if verify
                            else f"Equal {equal} (cached, unverified)")
         else:
@@ -26900,11 +26923,13 @@ class SyncTab(QWidget):
         entry = {
             "time": time.strftime("%Y-%m-%d %H:%M"),
             "kind": "sync" if sync else ("verify" if verify else "compare"),
-            "summary": self._plan_summary(plan, profile.method, verify),
+            "summary": self._plan_summary(plan, profile.method, verify,
+                                          transcode=bool(profile.transcode)),
             "counts": counts,
             "errors": int(errors or 0),
             "method": profile.method,
-            "verified": bool(verify or profile.method == "bytes"),
+            "verified": bool(not profile.transcode
+                             and (verify or profile.method == "bytes")),
             "files": files[:500],
         }
         log_sync_run(profile, entry, self._log_keep())
@@ -26914,11 +26939,13 @@ class SyncTab(QWidget):
         if self.worker is None or not self.worker.isRunning():
             return      # the run finished or was replaced before this reached the window
         plan, p, verify = data
-        self._show_plan(plan, p.method, verify, preview=True, target=p.target)
+        self._show_plan(plan, p.method, verify, preview=True, target=p.target,
+                        transcode=bool(p.transcode))
         # The comparison is done and the copy is next: move the device's card on.
         self._device_notify(p, f"Syncing {p.name or p.device_id}\u2026", timeout=0)
 
-    def _show_plan(self, plan, method="bytes", verify=False, preview=False, target=""):
+    def _show_plan(self, plan, method="bytes", verify=False, preview=False, target="",
+                   transcode=False):
         """Draw the plan in titled groups, so a big list says what changed at a glance.
 
         preview=True marks a Compare result, which has not touched the device yet.
@@ -26982,7 +27009,7 @@ class SyncTab(QWidget):
             self.table.setSpan(0, 0, 1, 4)
             self.table.setRowHeight(0, 34)
         self.summary.setText(("Preview · " if preview else "")
-                             + self._plan_summary(plan, method, verify))
+                             + self._plan_summary(plan, method, verify, transcode))
 # ======================================================================
 # main.py
 # ======================================================================

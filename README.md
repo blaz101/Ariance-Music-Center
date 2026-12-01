@@ -453,8 +453,11 @@ by folder when there is no albumartist; a single track gets track tags only. If
 
   - *Bit-by-bit (exact)* (default) streams both copies byte-for-byte in bounded
     chunks, so any changed byte is caught, including a same-size edit. This mode
-    reads the device copy in full every time; on MTP that can take a while, and the
-    log says so when a phone is the destination. Missing device files are found by
+    reads the device copy in full every time - unless Force transcode is on: the
+    device then holds an encode, which cannot be compared with its source, so the
+    bytes and encode setting recorded in the sync manifest decide instead and the
+    device copy is not read back. On MTP a full read can take a while, and the log
+    says so when a phone is the destination. Missing device files are found by
     comparing the device listing with the source tree.
   - *Fast hash (SHA-256, cached)* uses a content digest per PC file plus a per-device
     manifest of what was actually written to that device. Each PC file's digest is
