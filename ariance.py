@@ -14624,8 +14624,10 @@ MPRIS_NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
 MPRIS_AVAILABLE = False
 try:
     from PySide6.QtCore import (ClassInfo as _ClassInfo, Property as _Property,
+                                QMetaType as _QMetaType,
                                 Signal as _Signal, Slot as _Slot)
     from PySide6.QtDBus import (QDBusAbstractAdaptor as _QDBusAbstractAdaptor,
+                                QDBusArgument as _QDBusArgument,
                                 QDBusConnection as _QDBusConnection,
                                 QDBusMessage as _QDBusMessage,
                                 QDBusObjectPath as _QDBusObjectPath)
@@ -15155,9 +15157,14 @@ class MprisServer(QObject):
         # desktop kept the first track while the app's own properties said otherwise.
         changed = dict(self._pending)
         self._pending.clear()
+        # and the invalidated list is "as": an empty Python list makes Qt send
+        # "av", and every client drops the whole signal as the wrong signature.
+        invalidated = _QDBusArgument()
+        invalidated.beginArray(_QMetaType(_QMetaType.Type.QString))
+        invalidated.endArray()
         message = _QDBusMessage.createSignal(
             MPRIS_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged")
-        message.setArguments([MPRIS_PLAYER_IFACE, changed, []])
+        message.setArguments([MPRIS_PLAYER_IFACE, changed, invalidated])
         self.bus.send(message)
 
     def _emit_seeked(self, position_us):
@@ -31174,7 +31181,6 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_shortcuts()
         self._build_tray()
-        self.player.track_changed.connect(self._track_notification)
         self.player.lyrics_requested.connect(self.open_lyrics)
         self.statusBar().showMessage("Ready")
 
@@ -31656,15 +31662,6 @@ class MainWindow(QMainWindow):
 
     def _tray_mute_toggled(self, checked):
         self.player.set_muted(bool(checked))
-
-    def _track_notification(self, path):
-        """A quiet desktop notification when a new track starts outside the window."""
-        if not path or is_cd_entry(path) or is_device_entry(path) or self.isActiveWindow():
-            return
-        tags = read_tags(path)
-        title = tags.get("title") or os.path.basename(path)
-        artist = tags.get("artist") or tags.get("albumartist")
-        self.notify("Playing: " + (f"{artist} - {title}" if artist else title))
 
     def _set_sleep_timer(self):
         minutes, ok = QInputDialog.getInt(

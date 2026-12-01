@@ -3,6 +3,8 @@
 ## What's new in 1.35
 
 - Sync tab: compact settings above the file list
+- Media controls follow the current track
+- No "Playing" notification for every track
 
 ## What's new in 1.34
 
