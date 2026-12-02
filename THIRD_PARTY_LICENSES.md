@@ -1,7 +1,7 @@
 # Third-party licence audit for Ariance Music Center
 
 Audited: 2026-11-12  
-Target: Ariance Music Center 1.34, released under **GPL-3.0-only**.
+Target: Ariance Music Center 1.35, released under **GPL-3.0-only**.
 
 This is a distribution audit, not legal advice. It covers the files actually shipped
 in the source tree and in the `.deb`, plus the external programs the app invokes.
@@ -84,7 +84,7 @@ configuration: ... --enable-gpl ... --enable-libx264 --enable-libx265 ...
 That is acceptable for a separate-process dependency. It is not acceptable to copy
 those GPL libraries into a differently licensed bundle.
 
-## Release requirements met in 1.34
+## Release requirements met in 1.34; bundle unchanged in 1.35
 
 1. The full **GPL-3.0** licence text is in `LICENSE`, with copyright and SPDX headers
    in the application, launcher, build script and tests.

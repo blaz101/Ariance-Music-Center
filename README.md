@@ -114,8 +114,8 @@ https://github.com/blaz101/Ariance-Music-Center
 Extract the release archive and start the app:
 
 ```bash
-tar -xf ariance-music-center_1.34.orig.tar.xz
-cd ariance-music-center-1.34
+tar -xf ariance-music-center_1.35.orig.tar.xz
+cd ariance-music-center-1.35
 ./run.sh
 ```
 
@@ -132,8 +132,8 @@ Nothing is installed system-wide and nothing is written outside your home.
 ## Install it (AppImage, one file for every current distribution)
 
 ```bash
-chmod +x ariance-music-center_1.34_x86_64.AppImage
-./ariance-music-center_1.34_x86_64.AppImage
+chmod +x ariance-music-center_1.35_x86_64.AppImage
+./ariance-music-center_1.35_x86_64.AppImage
 ```
 
 One file, nothing installed and no root: the image carries the app, PySide6 and
@@ -147,7 +147,7 @@ On a system without FUSE 2 (some 24.04+ installs ship FUSE 3 only), install
 `libfuse2` or start the image without mounting it:
 
 ```bash
-./ariance-music-center_1.34_x86_64.AppImage --appimage-extract-and-run
+./ariance-music-center_1.35_x86_64.AppImage --appimage-extract-and-run
 ```
 
 `packaging/build-appimage.sh` rebuilds it from the source tree; it reads the
@@ -156,7 +156,7 @@ version from `packaging/build-deb.sh`, so both packages always match.
 ## Install it (.deb, Debian and Ubuntu)
 
 ```bash
-sudo apt install ./ariance-music-center_1.34_amd64.deb
+sudo apt install ./ariance-music-center_1.35_amd64.deb
 ariance-music-center              # or pick it from the menu
 ```
 
@@ -550,7 +550,7 @@ by folder when there is no albumartist; a single track gets track tags only. If
 
 ## Verification
 
-The 1.34 source and package were checked with:
+The 1.35 source and package were checked with:
 
 - the deep suite: **458/458 checks passed**;
 - the sync routing suite: **264/264 scenarios passed**

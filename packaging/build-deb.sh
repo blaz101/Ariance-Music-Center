@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright (C) 2026 Roger Barthares
 # SPDX-License-Identifier: GPL-3.0-only
-# Build ariance-music-center_1.34_amd64.deb from the source tree.
+# Build ariance-music-center_1.35_amd64.deb from the source tree.
 # The bundle is the same one the zip and the AppImage ship: PySide6, mutagen and
 # the X11/font/audio helper libraries, so the package needs no distro Qt.
 set -euo pipefail
@@ -19,6 +19,7 @@ APPDIR=$STAGE/opt/$PKG
 
 test -f "$SRC/ariance.py"
 test -d "$SRC/assets/PySide6"
+sh "$SRC/packaging/check-release-docs.sh" "$SRC"
 
 mkdir -p "$APPDIR" "$STAGE/DEBIAN" \
          "$STAGE/usr/bin" \
